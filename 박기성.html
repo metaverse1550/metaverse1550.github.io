@@ -1,0 +1,1883 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>천공의 원숭이 - 검은 신화 스타일 2D 무협 액션 RPG</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.8.49/Tone.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Noto+Serif+KR:wght@400;700;900&family=Pretendard:wght@400;600;800&display=swap" rel="stylesheet">
+    <style>
+        html, body {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background-color: #09050b;
+            color: #f5f5f4;
+            font-family: 'Pretard', sans-serif;
+            user-select: none;
+        }
+        .font-serif-kr { font-family: 'Noto Serif KR', serif; }
+        #game-canvas { display: block; width: 100%; height: 100%; position: fixed; inset: 0; z-index: 1; }
+        #fx-canvas { display: block; width: 100%; height: 100%; position: fixed; inset: 0; z-index: 5; pointer-events: none; }
+
+        /* 영화 컷신 레터박스 */
+        .letterbox-top, .letterbox-bottom {
+            position: fixed;
+            left: 0;
+            width: 100%;
+            height: 0;
+            background: #050306;
+            z-index: 25;
+            transition: height 0.55s cubic-bezier(0.22, 1, 0.36, 1);
+            pointer-events: none;
+        }
+        .letterbox-top { top: 0; }
+        .letterbox-bottom { bottom: 0; }
+        body.cinematic-active .letterbox-top,
+        body.cinematic-active .letterbox-bottom {
+            height: 10vh;
+        }
+
+        .gold-glow {
+            box-shadow: 0 0 25px rgba(245, 158, 11, 0.35), inset 0 0 12px rgba(251, 191, 36, 0.25);
+        }
+    </style>
+</head>
+<body>
+    <!-- 고화질 2D 전장 캔버스 & 타격/데미지 팝업 레이어 -->
+    <canvas id="game-canvas"></canvas>
+    <canvas id="fx-canvas"></canvas>
+
+    <!-- 영화 컷신 레터박스 -->
+    <div class="letterbox-top"></div>
+    <div class="letterbox-bottom"></div>
+
+    <!-- 알림 토스트 -->
+    <div id="toast-container" class="fixed top-20 left-1/2 -translate-x-1/2 z-40 flex flex-col items-center gap-2 pointer-events-none"></div>
+
+    <!-- 타이틀 화면 -->
+    <div id="title-screen" class="fixed inset-0 z-30 flex flex-col items-center justify-center bg-gradient-to-b from-black/80 via-[#16070c]/75 to-black/90 transition-opacity duration-700 px-4 text-center">
+        <div class="max-w-2xl">
+            <p class="text-amber-400/90 tracking-[0.35em] text-xs sm:text-sm font-bold mb-3">BLACK MYTH · 2D HEAVENLY ACTION</p>
+            <h1 class="text-4xl sm:text-6xl font-serif-kr font-black text-amber-100 drop-shadow-[0_4px_24px_rgba(245,158,11,0.45)] mb-4">
+                천공의 원숭이
+            </h1>
+            <p class="text-stone-300 text-sm sm:text-base leading-relaxed mb-8">
+                모든 힘을 잃고 사랑하는 여인의 기억마저 빼앗긴 어린 원숭이.<br />
+                맨주먹으로 시작해 신통력을 깨우치고, 요괴와 10대 보스를 넘어 천공의 끝에서 그녀를 마주하십시오.
+            </p>
+            <button id="btn-start-game" class="px-12 py-4 bg-gradient-to-r from-red-800 via-amber-600 to-red-800 hover:from-red-700 hover:to-amber-500 text-amber-50 font-serif-kr font-bold text-xl rounded-xl border border-amber-300/60 gold-glow transition transform hover:scale-105 cursor-pointer">
+                천공으로 오르기
+            </button>
+            <p class="text-stone-400 text-xs mt-6">A/D 이동 · Space 도약 · Shift 회피 · 좌클릭/J 맨주먹·봉술 · 우클릭/K 곤세강타 · Q/W/E/R 신통력 · 1~6 영약</p>
+        </div>
+    </div>
+
+    <!-- 컷신 UI -->
+    <div id="cutscene-ui" class="hidden fixed inset-x-0 bottom-[11vh] z-30 flex justify-center px-4">
+        <div class="w-full max-w-3xl bg-stone-950/90 border border-amber-500/40 rounded-2xl p-5 sm:p-6 shadow-2xl">
+            <div class="flex items-center justify-between mb-2">
+                <span id="cutscene-speaker" class="text-amber-400 font-serif-kr font-bold text-base sm:text-lg">화자</span>
+                <button id="btn-cutscene-next" class="px-4 py-1.5 rounded-lg bg-amber-700/80 hover:bg-amber-600 text-amber-50 text-xs font-bold cursor-pointer">
+                    다음 [Enter / Space]
+                </button>
+            </div>
+            <p id="cutscene-text" class="text-stone-100 font-serif-kr text-sm sm:text-base leading-relaxed min-h-[3.2rem]"></p>
+        </div>
+    </div>
+
+    <!-- 인게임 HUD -->
+    <div id="hud-ui" class="hidden fixed inset-0 z-20 pointer-events-none">
+        <!-- 상단 좌측: 체력 / 선기 / 레벨 / 경험치 / 영석 -->
+        <div class="fixed top-3 left-3 sm:top-4 sm:left-4 w-64 sm:w-72 bg-stone-950/80 border border-amber-500/30 rounded-xl p-3 backdrop-blur-sm pointer-events-auto">
+            <div class="flex items-center justify-between text-xs mb-1">
+                <span class="font-bold text-amber-300">LV.<span id="hud-level">1</span> 제천의 후예</span>
+                <span class="text-amber-200 font-semibold">영석 <span id="hud-gold">120</span></span>
+            </div>
+
+            <!-- 생명력 -->
+            <div class="mb-2">
+                <div class="flex justify-between text-[11px] text-rose-300 mb-0.5">
+                    <span>기혈 (HP)</span>
+                    <span id="hud-hp-text">160 / 160</span>
+                </div>
+                <div class="w-full h-2.5 bg-stone-800 rounded-full overflow-hidden">
+                    <div id="hud-hp-bar" class="h-full bg-gradient-to-r from-red-700 to-rose-500 transition-all duration-150" style="width:100%"></div>
+                </div>
+            </div>
+
+            <!-- 선기 -->
+            <div class="mb-2">
+                <div class="flex justify-between text-[11px] text-sky-300 mb-0.5">
+                    <span>선기 (SP)</span>
+                    <span id="hud-sp-text">100 / 100</span>
+                </div>
+                <div class="w-full h-2 bg-stone-800 rounded-full overflow-hidden">
+                    <div id="hud-sp-bar" class="h-full bg-gradient-to-r from-cyan-600 to-sky-400 transition-all duration-150" style="width:100%"></div>
+                </div>
+            </div>
+
+            <!-- 경험치 -->
+            <div class="mb-2.5">
+                <div class="flex justify-between text-[10px] text-amber-200/80 mb-0.5">
+                    <span>수행 (EXP)</span>
+                    <span id="hud-exp-text">0 / 100</span>
+                </div>
+                <div class="w-full h-1.5 bg-stone-800 rounded-full overflow-hidden">
+                    <div id="hud-exp-bar" class="h-full bg-amber-400 transition-all duration-150" style="width:0%"></div>
+                </div>
+            </div>
+
+            <!-- 퀵 메뉴 버튼 -->
+            <div class="grid grid-cols-3 gap-1.5 text-[11px] font-bold">
+                <button id="btn-open-stats" class="relative py-1.5 rounded-lg bg-stone-900 hover:bg-stone-800 border border-amber-500/30 text-amber-200 cursor-pointer">
+                    수련 [C]
+                    <span id="stat-point-badge" class="hidden absolute -top-1.5 -right-1.5 px-1.5 py-0.2 rounded-full bg-amber-400 text-stone-950 text-[10px] font-black">0</span>
+                </button>
+                <button id="btn-open-inv" class="py-1.5 rounded-lg bg-stone-900 hover:bg-stone-800 border border-amber-500/30 text-amber-200 cursor-pointer">
+                    장비 [I]
+                </button>
+                <button id="btn-open-shop" class="py-1.5 rounded-lg bg-stone-900 hover:bg-stone-800 border border-amber-500/30 text-amber-200 cursor-pointer">
+                    선단상점
+                </button>
+            </div>
+        </div>
+
+        <!-- 상단 우측: 라운드 / 구역 / 곤세 상태 -->
+        <div class="fixed top-3 right-3 sm:top-4 sm:right-4 bg-stone-950/80 border border-amber-500/30 rounded-xl px-4 py-2.5 text-right backdrop-blur-sm">
+            <div id="hud-region" class="text-[11px] text-amber-400 font-bold">제1막: 붉은 달의 화과산</div>
+            <div class="text-lg sm:text-xl font-serif-kr font-black text-amber-100">
+                제 <span id="hud-round">1</span> / 20 라운드
+            </div>
+            <div id="hud-wave-left" class="text-xs text-stone-300">선봉 요괴 확인 중...</div>
+            <div id="hud-combo-chain" class="text-[11px] text-amber-300 font-semibold mt-0.5">곤세 축적: 0/3</div>
+        </div>
+
+        <!-- 보스 체력 게이지 -->
+        <div id="boss-hud" class="hidden fixed top-20 left-1/2 -translate-x-1/2 w-[88vw] max-w-xl bg-stone-950/85 border border-red-500/50 rounded-xl px-4 py-2.5 backdrop-blur-sm">
+            <div class="flex items-center justify-between text-xs mb-1">
+                <span id="boss-title" class="text-red-400 font-bold">보스</span>
+                <span id="boss-name" class="text-amber-100 font-serif-kr font-black text-sm">보스 이름</span>
+                <span id="boss-hp-text" class="text-red-200 font-mono">0 / 0</span>
+            </div>
+            <div class="w-full h-3 bg-stone-900 rounded-full overflow-hidden border border-red-900/60">
+                <div id="boss-hp-bar" class="h-full bg-gradient-to-r from-red-800 via-red-600 to-amber-500 transition-all duration-150" style="width:100%"></div>
+            </div>
+        </div>
+
+        <!-- 상호작용 프롬프트 -->
+        <div id="interact-prompt" class="hidden fixed bottom-24 left-1/2 -translate-x-1/2 px-4 py-2 rounded-full bg-amber-950/90 border border-amber-400 text-amber-200 text-xs font-bold shadow-lg">
+            [F] 선단 제단 기혈 회복
+        </div>
+
+        <!-- 화면 하단 도크: Q/W/E/R 신통력 & 1~6 영약 퀵슬롯 -->
+        <div class="fixed bottom-2.5 left-1/2 -translate-x-1/2 flex items-center gap-2 sm:gap-3 bg-stone-950/85 border border-amber-500/35 rounded-2xl px-3 py-2 backdrop-blur-md pointer-events-auto max-w-[98vw] overflow-x-auto">
+            <!-- QWER 신통력/궁극기 -->
+            <div class="flex items-center gap-1.5">
+                <button id="skill-btn-Q" onclick="COMBAT.useSkill('Q')" class="relative w-11 h-11 sm:w-12 sm:h-12 rounded-xl bg-stone-900 hover:bg-stone-800 border border-amber-400/50 flex flex-col items-center justify-center cursor-pointer">
+                    <span class="text-xs font-black text-amber-300">Q</span>
+                    <span id="skill-name-Q" class="text-[9px] text-stone-300">정지술(LV2)</span>
+                    <span id="skill-cd-Q" class="hidden absolute inset-0 rounded-xl bg-black/80 text-amber-300 text-xs font-black flex items-center justify-center">0.0</span>
+                </button>
+                <button id="skill-btn-W" onclick="COMBAT.useSkill('W')" class="relative w-11 h-11 sm:w-12 sm:h-12 rounded-xl bg-stone-900 hover:bg-stone-800 border border-sky-400/50 flex flex-col items-center justify-center cursor-pointer">
+                    <span class="text-xs font-black text-sky-300">W</span>
+                    <span id="skill-name-W" class="text-[9px] text-stone-300">동기화신(LV3)</span>
+                    <span id="skill-cd-W" class="hidden absolute inset-0 rounded-xl bg-black/80 text-sky-300 text-xs font-black flex items-center justify-center">0.0</span>
+                </button>
+                <button id="skill-btn-E" onclick="COMBAT.useSkill('E')" class="relative w-11 h-11 sm:w-12 sm:h-12 rounded-xl bg-stone-900 hover:bg-stone-800 border border-purple-400/50 flex flex-col items-center justify-center cursor-pointer">
+                    <span class="text-xs font-black text-purple-300">E</span>
+                    <span id="skill-name-E" class="text-[9px] text-stone-300">분신술(LV5)</span>
+                    <span id="skill-cd-E" class="hidden absolute inset-0 rounded-xl bg-black/80 text-purple-300 text-xs font-black flex items-center justify-center">0.0</span>
+                </button>
+                <button id="skill-btn-R" onclick="COMBAT.useSkill('R')" class="relative w-11 h-11 sm:w-12 sm:h-12 rounded-xl bg-gradient-to-b from-red-950 to-stone-900 hover:from-red-900 border border-red-400/70 flex flex-col items-center justify-center cursor-pointer">
+                    <span class="text-xs font-black text-red-300">R</span>
+                    <span id="skill-name-R" class="text-[9px] text-amber-200 font-bold">법천상지(LV7)</span>
+                    <span id="skill-cd-R" class="hidden absolute inset-0 rounded-xl bg-black/80 text-red-300 text-xs font-black flex items-center justify-center">0.0</span>
+                </button>
+            </div>
+
+            <div class="h-8 w-px bg-stone-700/80"></div>
+
+            <!-- 1~6 영약 슬롯 -->
+            <div class="flex items-center gap-1">
+                <button onclick="PROGRESSION.usePotion(1)" class="w-10 h-11 sm:w-11 sm:h-12 rounded-xl bg-stone-900 hover:bg-stone-800 border border-rose-500/40 flex flex-col items-center justify-center cursor-pointer" title="[1] 천계 선단">
+                    <span class="text-[10px] font-black text-rose-300">1:HP</span>
+                    <span id="potion-cnt-1" class="text-xs font-bold text-white">3</span>
+                </button>
+                <button onclick="PROGRESSION.usePotion(2)" class="w-10 h-11 sm:w-11 sm:h-12 rounded-xl bg-stone-900 hover:bg-stone-800 border border-amber-500/40 flex flex-col items-center justify-center cursor-pointer" title="[2] 선기 단약">
+                    <span class="text-[10px] font-black text-amber-300">2:SP</span>
+                    <span id="potion-cnt-2" class="text-xs font-bold text-white">2</span>
+                </button>
+                <button onclick="PROGRESSION.usePotion(3)" class="w-10 h-11 sm:w-11 sm:h-12 rounded-xl bg-stone-900 hover:bg-stone-800 border border-orange-500/40 flex flex-col items-center justify-center cursor-pointer" title="[3] 호랑이 강골환">
+                    <span class="text-[10px] font-black text-orange-300">3:공</span>
+                    <span id="potion-cnt-3" class="text-xs font-bold text-white">2</span>
+                </button>
+                <button onclick="PROGRESSION.usePotion(4)" class="w-10 h-11 sm:w-11 sm:h-12 rounded-xl bg-stone-900 hover:bg-stone-800 border border-sky-500/40 flex flex-col items-center justify-center cursor-pointer" title="[4] 금강불괴단">
+                    <span class="text-[10px] font-black text-sky-300">4:무적</span>
+                    <span id="potion-cnt-4" class="text-xs font-bold text-white">1</span>
+                </button>
+                <button onclick="PROGRESSION.usePotion(5)" class="w-10 h-11 sm:w-11 sm:h-12 rounded-xl bg-stone-900 hover:bg-stone-800 border border-purple-500/40 flex flex-col items-center justify-center cursor-pointer" title="[5] 뇌전신속단">
+                    <span class="text-[10px] font-black text-purple-300">5:속</span>
+                    <span id="potion-cnt-5" class="text-xs font-bold text-white">1</span>
+                </button>
+                <button onclick="PROGRESSION.usePotion(6)" class="w-10 h-11 sm:w-11 sm:h-12 rounded-xl bg-stone-900 hover:bg-stone-800 border border-yellow-400/50 flex flex-col items-center justify-center cursor-pointer" title="[6] 반도 불사약">
+                    <span class="text-[10px] font-black text-yellow-300">6:완전</span>
+                    <span id="potion-cnt-6" class="text-xs font-bold text-white">1</span>
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- 수련(능력치 분배) 모달 -->
+    <div id="modal-stats" class="hidden fixed inset-0 z-40 items-center justify-center bg-black/75 p-4">
+        <div class="w-full max-w-md bg-stone-950 border border-amber-500/40 rounded-2xl p-6">
+            <div class="flex items-center justify-between mb-4">
+                <h2 class="text-xl font-serif-kr font-bold text-amber-200">수련 · 능력치 분배</h2>
+                <button onclick="UI.toggleModal('modal-stats')" class="text-stone-400 hover:text-white text-sm cursor-pointer">닫기</button>
+            </div>
+            <p class="text-xs text-amber-300 mb-4">보유 수련 포인트: <span id="stat-points-avail" class="font-black text-base">0</span></p>
+            <div class="space-y-2.5 text-sm">
+                <div class="flex items-center justify-between p-2.5 rounded-lg bg-stone-900 border border-stone-800">
+                    <span>봉술 공격력: <b id="stat-val-atk" class="text-amber-300">18</b></span>
+                    <button onclick="PROGRESSION.allocateStat('atk')" class="px-3 py-1 rounded bg-amber-700 hover:bg-amber-600 text-xs font-bold cursor-pointer">+5</button>
+                </div>
+                <div class="flex items-center justify-between p-2.5 rounded-lg bg-stone-900 border border-stone-800">
+                    <span>최대 기혈: <b id="stat-val-hp" class="text-rose-300">160</b></span>
+                    <button onclick="PROGRESSION.allocateStat('hp')" class="px-3 py-1 rounded bg-amber-700 hover:bg-amber-600 text-xs font-bold cursor-pointer">+35</button>
+                </div>
+                <div class="flex items-center justify-between p-2.5 rounded-lg bg-stone-900 border border-stone-800">
+                    <span>호신 방어력: <b id="stat-val-def" class="text-emerald-300">8</b></span>
+                    <button onclick="PROGRESSION.allocateStat('def')" class="px-3 py-1 rounded bg-amber-700 hover:bg-amber-600 text-xs font-bold cursor-pointer">+4</button>
+                </div>
+                <div class="flex items-center justify-between p-2.5 rounded-lg bg-stone-900 border border-stone-800">
+                    <span>신법 속도: <b id="stat-val-spd" class="text-purple-300">100%</b></span>
+                    <button onclick="PROGRESSION.allocateStat('spd')" class="px-3 py-1 rounded bg-amber-700 hover:bg-amber-600 text-xs font-bold cursor-pointer">+6%</button>
+                </div>
+                <div class="flex items-center justify-between p-2.5 rounded-lg bg-stone-900 border border-stone-800">
+                    <span>최대 선기: <b id="stat-val-sp" class="text-sky-300">100</b></span>
+                    <button onclick="PROGRESSION.allocateStat('sp')" class="px-3 py-1 rounded bg-amber-700 hover:bg-amber-600 text-xs font-bold cursor-pointer">+20</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 장비/인벤토리 모달 -->
+    <div id="modal-inventory" class="hidden fixed inset-0 z-40 items-center justify-center bg-black/75 p-4">
+        <div class="w-full max-w-lg bg-stone-950 border border-amber-500/40 rounded-2xl p-6">
+            <div class="flex items-center justify-between mb-4">
+                <h2 class="text-xl font-serif-kr font-bold text-amber-200">보유 장비 및 유물</h2>
+                <button onclick="UI.toggleModal('modal-inventory')" class="text-stone-400 hover:text-white text-sm cursor-pointer">닫기</button>
+            </div>
+            <div id="inventory-list" class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-h-80 overflow-y-auto"></div>
+        </div>
+    </div>
+
+    <!-- 상점 모달 -->
+    <div id="modal-shop" class="hidden fixed inset-0 z-40 items-center justify-center bg-black/75 p-4">
+        <div class="w-full max-w-lg bg-stone-950 border border-amber-500/40 rounded-2xl p-6">
+            <div class="flex items-center justify-between mb-3">
+                <h2 class="text-xl font-serif-kr font-bold text-amber-200">은둔 신선 태백의 선단상점</h2>
+                <button onclick="UI.toggleModal('modal-shop')" class="text-stone-400 hover:text-white text-sm cursor-pointer">닫기</button>
+            </div>
+            <p class="text-xs text-amber-300 mb-3">보유 영석: <span id="shop-gold" class="font-black">120</span></p>
+            <div id="shop-list" class="space-y-2 max-h-80 overflow-y-auto"></div>
+        </div>
+    </div>
+
+    <!-- 일시정지 / 전사 / 완결 모달 -->
+    <div id="modal-pause" class="hidden fixed inset-0 z-50 items-center justify-center bg-black/80 p-4">
+        <div class="w-full max-w-md bg-stone-950 border border-amber-500/40 rounded-2xl p-6 text-center">
+            <h2 id="pause-title" class="text-2xl font-serif-kr font-black text-amber-200 mb-2">일시 정지</h2>
+            <p id="pause-desc" class="text-sm text-stone-300 mb-6">천공의 바람이 잠시 멎었습니다.</p>
+            <div class="flex justify-center gap-3">
+                <button id="btn-resume" onclick="GAME.togglePause()" class="px-5 py-2.5 rounded-xl bg-stone-800 hover:bg-stone-700 text-stone-100 text-sm font-bold cursor-pointer">계속하기</button>
+                <button onclick="window.location.reload()" class="px-5 py-2.5 rounded-xl bg-amber-700 hover:bg-amber-600 text-amber-50 text-sm font-bold cursor-pointer">다시 도전</button>
+            </div>
+        </div>
+    </div>
+
+<script>
+const CONFIG = {
+    MAX_ROUNDS: 10,
+    ITEMS: {
+        // 무기 (10대 보스 격파 보상으로 점진 해금)
+        weapon_spider_fang: { id: 'weapon_spider_fang', name: '거미독 송곳봉', slot: 'weapon', atk: 12, desc: '1단계 거미요괴를 쓰러뜨려 얻은 날카로운 봉.' },
+        weapon_boar_cleaver: { id: 'weapon_boar_cleaver', name: '천강 돼지철곤', slot: 'weapon', atk: 20, desc: '2단계 돼지요괴를 물리치고 거둔 묵직한 철곤.' },
+        weapon_wind_staff: { id: 'weapon_wind_staff', name: '질풍 삼매곤', slot: 'weapon', atk: 28, desc: '3단계 황풍대성의 바람 기운이 감도는 곤.' },
+        weapon_flame_spear: { id: 'weapon_flame_spear', name: '홍련 화염곤', slot: 'weapon', atk: 38, desc: '4단계 홍해아의 불꽃이 타오르는 봉.' },
+        weapon_bull_halberd: { id: 'weapon_bull_halberd', name: '평천 우마대극곤', slot: 'weapon', atk: 52, desc: '5단계 우마왕의 만력을 담은 대성 무기.' },
+        weapon_sea_pillar: { id: 'weapon_sea_pillar', name: '동해 정해신침', slot: 'weapon', atk: 68, desc: '6단계 용왕의 심해 기운이 깃든 신침.' },
+        weapon_heaven_halberd: { id: 'weapon_heaven_halberd', name: '천둥 삼지봉', slot: 'weapon', atk: 86, desc: '7단계 이랑진군의 뇌전이 흐르는 신병.' },
+        weapon_sun_rod: { id: 'weapon_sun_rod', name: '일월 금륜곤', slot: 'weapon', atk: 108, desc: '8단계 금갑천왕의 태양 광휘가 깃든 곤.' },
+        weapon_ruyi_staff: { id: 'weapon_ruyi_staff', name: '여의금고봉', slot: 'weapon', atk: 145, desc: '9단계 천문대성 격파로 되찾은 제천대성의 본래 여의봉!' },
+        weapon_sovereign_rod: { id: 'weapon_sovereign_rod', name: '천공제천 여의극봉', slot: 'weapon', atk: 190, desc: '10단계 수호신장을 넘어선 극치의 제천 신병.' },
+
+        // 의상/갑옷 (요괴 처치 드롭 및 보스 보상)
+        armor_ragged: { id: 'armor_ragged', name: '화과산 거친 가죽옷', slot: 'armor', def: 3, hp: 10, desc: '어린 원숭이가 걸친 낡은 짐승 가죽옷.' },
+        armor_silk_robe: { id: 'armor_silk_robe', name: '거미비단 전포', slot: 'armor', def: 9, hp: 35, desc: '질긴 거미줄 비단으로 짠 가벼운 방어복.' },
+        armor_iron_mail: { id: 'armor_iron_mail', name: '흑철 쇄자갑', slot: 'armor', def: 18, hp: 75, desc: '요괴 소굴에서 노획한 묵직한 철갑.' },
+        armor_bull_plate: { id: 'armor_bull_plate', name: '마왕 현무중갑', slot: 'armor', def: 32, hp: 140, desc: '우마왕의 위압이 서린 중후한 검은 갑옷.' },
+        armor_celestial_gold: { id: 'armor_celestial_gold', name: '제천 쇄자황금갑', slot: 'armor', def: 52, hp: 230, desc: '황금 사슬이 빛나는 제천대성의 정통 갑주.' },
+
+        // 유물/장신구 (요괴 드롭 및 여인의 기억 단서)
+        relic_bead: { id: 'relic_bead', name: '요괴 영단 구슬', slot: 'relic', atk: 7, def: 5, desc: '요괴의 기운이 응축된 붉은 영단.' },
+        relic_hairpin: { id: 'relic_hairpin', name: '부러진 옥비녀', slot: 'relic', atk: 18, def: 14, desc: '잊혀진 여인의 잔향이 깃든 소중한 옥비녀.' },
+        relic_heart_jade: { id: 'relic_heart_jade', name: '연심(戀心)의 영옥', slot: 'relic', atk: 36, def: 28, desc: '그녀와의 마지막 약속이 담긴 천공의 영옥.' }
+    },
+    BOSSES: {
+        1: { name: '거미요괴 · 혈사주모', title: '1단계 보스 · 반사동 주인', color: '#581c87', weapon: 'weapon_spider_fang', armor: 'armor_silk_robe' },
+        2: { name: '돼지요괴 · 강시천봉', title: '2단계 보스 · 흑풍령 저마', color: '#9d174d', weapon: 'weapon_boar_cleaver', armor: 'armor_iron_mail' },
+        3: { name: '황풍대성', title: '3단계 보스 · 사막 광풍왕', color: '#b45309', weapon: 'weapon_wind_staff', armor: 'armor_iron_mail' },
+        4: { name: '화염아귀 홍해아', title: '4단계 보스 · 삼매진화 군주', color: '#c2410c', weapon: 'weapon_flame_spear', armor: 'armor_bull_plate' },
+        5: { name: '평천대성 우마왕', title: '5단계 보스 · 적산 마왕', color: '#7f1d1d', weapon: 'weapon_bull_halberd', armor: 'armor_bull_plate' },
+        6: { name: '심해 교룡왕', title: '6단계 보스 · 창해 수군장', color: '#1d4ed8', weapon: 'weapon_sea_pillar', armor: 'armor_celestial_gold' },
+        7: { name: '이랑진군 양전', title: '7단계 보스 · 천계 삼안신장', color: '#1e3a8a', weapon: 'weapon_heaven_halberd', armor: 'armor_celestial_gold' },
+        8: { name: '금갑 천왕신', title: '8단계 보스 · 남천문 수호왕', color: '#a16207', weapon: 'weapon_sun_rod', armor: 'armor_celestial_gold' },
+        9: { name: '여의 수호신장', title: '9단계 보스 · 금고봉 봉인자', color: '#991b1b', weapon: 'weapon_ruyi_staff', armor: 'armor_celestial_gold' },
+        10: { name: '천공 대호위장', title: '10단계 보스 · 능소보전 최후의 관문', color: '#b91c1c', weapon: 'weapon_sovereign_rod', armor: 'armor_celestial_gold' }
+    },
+    SHOP_ITEMS: [
+        { type: 'potion', slot: 1, name: '천계 선단 [1]', cost: 30, desc: '기혈(HP)을 95 회복합니다.' },
+        { type: 'potion', slot: 2, name: '선기 단약 [2]', cost: 25, desc: '선기(SP)를 65 회복합니다.' },
+        { type: 'potion', slot: 3, name: '호랑이 강골환 [3]', cost: 50, desc: '12초간 공격력 +40% 및 치명타 상승.' },
+        { type: 'potion', slot: 4, name: '금강불괴단 [4]', cost: 60, desc: '6초간 무적 및 방어력 대폭 증가.' },
+        { type: 'potion', slot: 5, name: '뇌전신속단 [5]', cost: 45, desc: '10초간 이동·공격 속도 +35%.' },
+        { type: 'potion', slot: 6, name: '반도 불사약 [6]', cost: 100, desc: '기혈·선기 100% 완전 회복.' },
+        { type: 'equip', itemId: 'armor_iron_mail', name: '흑철 쇄자갑', cost: 120, desc: '방어력 +18, HP +75 방어구' },
+        { type: 'equip', itemId: 'relic_hairpin', name: '부러진 옥비녀', cost: 160, desc: '공격력 +18, 방어력 +14 유물' }
+    ]
+};
+
+const SOUND = {
+    ready: false,
+    async init() {
+        try {
+            if (window.Tone && !this.ready) {
+                await Tone.start();
+                this.ready = true;
+            }
+        } catch (e) {}
+    },
+    playHit(heavy = false) {
+        try {
+            if (!this.ready || !window.Tone) return;
+            const synth = new Tone.MembraneSynth().toDestination();
+            synth.triggerAttackRelease(heavy ? 'C1' : 'G1', heavy ? '0.18' : '0.09');
+            setTimeout(() => synth.dispose(), 300);
+        } catch (e) {}
+    },
+    playSkill() {
+        try {
+            if (!this.ready || !window.Tone) return;
+            const synth = new Tone.Synth().toDestination();
+            synth.triggerAttackRelease('A3', '0.16');
+            setTimeout(() => synth.dispose(), 300);
+        } catch (e) {}
+    }
+};
+
+const INPUT = {
+    keys: {},
+    init(canvas) {
+        window.addEventListener('keydown', (e) => {
+            const k = e.key.toLowerCase();
+            this.keys[k] = true;
+            this.keys[e.code] = true;
+
+            if (e.code === 'Escape') {
+                GAME.togglePause();
+                return;
+            }
+            if (GAME.state === 'CUTSCENE' && (e.code === 'Space' || e.code === 'Enter')) {
+                e.preventDefault();
+                STORY.nextLine();
+                return;
+            }
+            if (GAME.state !== 'PLAYING' || UI.hasOpenModal()) return;
+
+            if (e.code === 'Space') { e.preventDefault(); PLAYER.jump(); }
+            else if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') { PLAYER.dodge(); }
+            else if (k === 'j') { COMBAT.lightAttack(); }
+            else if (k === 'k') { COMBAT.heavyAttack(); }
+            else if (k === 'q') { COMBAT.useSkill('Q'); }
+            else if (k === 'w') { COMBAT.useSkill('W'); }
+            else if (k === 'e') { COMBAT.useSkill('E'); }
+            else if (k === 'r') { COMBAT.useSkill('R'); }
+            else if (k === 'f') { MAP.interact(); }
+            else if (k === 'c') { UI.toggleModal('modal-stats'); }
+            else if (k === 'i') { UI.toggleModal('modal-inventory'); }
+            else if (['1', '2', '3', '4', '5', '6'].includes(k)) {
+                PROGRESSION.usePotion(Number(k));
+            }
+        });
+
+        window.addEventListener('keyup', (e) => {
+            this.keys[e.key.toLowerCase()] = false;
+            this.keys[e.code] = false;
+        });
+
+        canvas.addEventListener('mousedown', (e) => {
+            if (GAME.state !== 'PLAYING' || UI.hasOpenModal()) return;
+            if (e.button === 0) COMBAT.lightAttack();
+            else if (e.button === 2) COMBAT.heavyAttack();
+        });
+
+        canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+    }
+};
+
+const CAMERA = {
+    x: 0,
+    shake: 0,
+
+    addShake(amount) {
+        this.shake = Math.min(28, Math.max(this.shake, amount));
+    },
+
+    update(dt, viewWidth) {
+        const targetX = PLAYER.x - viewWidth * 0.35;
+        this.x += (targetX - this.x) * Math.min(1, dt * 8);
+        if (this.shake > 0) {
+            this.shake = Math.max(0, this.shake - dt * 45);
+        }
+    }
+};
+
+const EFFECTS = {
+    ctx: null,
+    slashes: [],
+    clones: [],
+    particles: [],
+    popups: [],
+
+    init() {
+        const fxCanvas = document.getElementById('fx-canvas');
+        if (!fxCanvas) return;
+        this.ctx = fxCanvas.getContext('2d');
+        const syncSize = () => {
+            const dpr = Math.min(window.devicePixelRatio || 1, 2);
+            fxCanvas.width = Math.floor(window.innerWidth * dpr);
+            fxCanvas.height = Math.floor(window.innerHeight * dpr);
+            this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        };
+        syncSize();
+        window.addEventListener('resize', syncSize);
+    },
+
+    spawnSlash(worldX, worldY, dir, color = '#fbbf24', radius = 64) {
+        this.slashes.push({
+            x: worldX - CAMERA.x,
+            y: worldY,
+            dir,
+            color,
+            radius,
+            life: 0.24,
+            alpha: 1
+        });
+    },
+
+    spawnBurst(worldX, worldY, color = '#fbbf24', count = 12) {
+        for (let i = 0; i < count; i++) {
+            const angle = Math.random() * Math.PI * 2;
+            const speed = 60 + Math.random() * 210;
+            this.particles.push({
+                x: worldX,
+                y: worldY,
+                vx: Math.cos(angle) * speed,
+                vy: Math.sin(angle) * speed - 60,
+                color,
+                size: 2 + Math.random() * 3,
+                life: 0.45 + Math.random() * 0.25
+            });
+        }
+    },
+
+    spawnDamage(worldX, worldY, amount, color = '#fde047', label = '') {
+        const text = label ? `${label} ${amount}` : `${amount}`;
+        this.popups.push({
+            x: worldX - CAMERA.x + (Math.random() - 0.5) * 20,
+            y: worldY,
+            vy: -58,
+            text,
+            color,
+            life: 0.9,
+            alpha: 1
+        });
+    },
+
+    spawnClones(worldX, worldY, count = 7) {
+        for (let i = 0; i < count; i++) {
+            const spread = (i - (count - 1) / 2) * 44;
+            this.clones.push({
+                x: worldX + spread,
+                y: worldY,
+                vx: (i % 2 === 0 ? 1 : -1) * (140 + (i % 3) * 45),
+                life: 9.5,
+                attackTimer: 0.25 + i * 0.14,
+                swingTimer: 0,
+                phase: i * 0.85,
+                dir: i % 2 === 0 ? 1 : -1
+            });
+        }
+    },
+
+    update(dt, groundY) {
+        if (!this.ctx) return;
+        this.ctx.clearRect(0, 0, window.innerWidth, window.innerHeight);
+
+        // 참격 호 (이중 광원 궤적)
+        for (let i = this.slashes.length - 1; i >= 0; i--) {
+            const s = this.slashes[i];
+            s.life -= dt;
+            s.alpha = Math.max(0, s.life / 0.24);
+            this.ctx.save();
+            this.ctx.translate(s.x, s.y);
+            this.ctx.scale(s.dir, 1);
+            this.ctx.strokeStyle = s.color;
+            this.ctx.globalAlpha = s.alpha;
+            this.ctx.lineWidth = 7;
+            this.ctx.shadowColor = s.color;
+            this.ctx.shadowBlur = 18;
+            this.ctx.beginPath();
+            this.ctx.arc(0, 0, s.radius, -0.95, 0.95);
+            this.ctx.stroke();
+
+            this.ctx.strokeStyle = '#fffbeb';
+            this.ctx.lineWidth = 2.5;
+            this.ctx.beginPath();
+            this.ctx.arc(0, 0, s.radius * 0.86, -0.75, 0.75);
+            this.ctx.stroke();
+            this.ctx.restore();
+        }
+
+        // 스파크/영기 파티클
+        for (let i = this.particles.length - 1; i >= 0; i--) {
+            const p = this.particles[i];
+            p.life -= dt;
+            p.x += p.vx * dt;
+            p.y += p.vy * dt;
+            p.vy += 420 * dt;
+            this.ctx.save();
+            this.ctx.globalAlpha = Math.max(0, p.life / 0.65);
+            this.ctx.fillStyle = p.color;
+            this.ctx.beginPath();
+            this.ctx.arc(p.x - CAMERA.x, p.y, p.size, 0, Math.PI * 2);
+            this.ctx.fill();
+            this.ctx.restore();
+            if (p.life <= 0) this.particles.splice(i, 1);
+        }
+
+        // 데미지/상태 팝업 텍스트
+        for (let i = this.popups.length - 1; i >= 0; i--) {
+            const pop = this.popups[i];
+            pop.life -= dt;
+            pop.y += pop.vy * dt;
+            pop.alpha = Math.max(0, pop.life / 0.9);
+            this.ctx.save();
+            this.ctx.globalAlpha = pop.alpha;
+            this.ctx.font = '900 15px Pretendard, sans-serif';
+            this.ctx.textAlign = 'center';
+            this.ctx.fillStyle = '#09050b';
+            this.ctx.fillText(pop.text, pop.x + 1.5, pop.y + 1.5);
+            this.ctx.fillStyle = pop.color;
+            this.ctx.fillText(pop.text, pop.x, pop.y);
+            this.ctx.restore();
+            if (pop.life <= 0) this.popups.splice(i, 1);
+        }
+    }
+};
+
+const PLAYER = {
+    x: 0,
+    yOffset: 0,
+    vy: 0,
+    facing: 1,
+    walkPhase: 0,
+    attackAnimTimer: 0,
+    comboStep: 0,
+    focus: 0,
+    dodgeTimer: 0,
+    invulnTimer: 0,
+    rockSolidTimer: 0,
+    cooldowns: { Q: 0, W: 0, E: 0, R: 0 },
+
+    jump() {
+        if (this.yOffset === 0) {
+            this.vy = -560;
+            this.yOffset = -1;
+            SOUND.playSkill();
+        }
+    },
+
+    dodge() {
+        if (this.dodgeTimer > 0) return;
+        this.dodgeTimer = 0.24;
+        this.invulnTimer = Math.max(this.invulnTimer, 0.42);
+        this.x += this.facing * 125;
+        EFFECTS.spawnBurst(this.x, GAME.groundY - 35, '#fde68a', 10);
+    },
+
+    update(dt) {
+        if (this.attackAnimTimer > 0) this.attackAnimTimer = Math.max(0, this.attackAnimTimer - dt);
+        if (this.dodgeTimer > 0) this.dodgeTimer = Math.max(0, this.dodgeTimer - dt);
+        if (this.invulnTimer > 0) this.invulnTimer = Math.max(0, this.invulnTimer - dt);
+        if (this.rockSolidTimer > 0) this.rockSolidTimer = Math.max(0, this.rockSolidTimer - dt);
+
+        for (const k of ['Q', 'W', 'E', 'R']) {
+            if (this.cooldowns[k] > 0) {
+                this.cooldowns[k] = Math.max(0, this.cooldowns[k] - dt);
+            }
+        }
+
+        PROGRESSION.sp = Math.min(PROGRESSION.getMaxSp(), PROGRESSION.sp + dt * 5.5);
+
+        let moveDir = 0;
+        if (INPUT.keys['a'] || INPUT.keys['ArrowLeft']) moveDir -= 1;
+        if (INPUT.keys['d'] || INPUT.keys['ArrowRight']) moveDir += 1;
+
+        if (moveDir !== 0) {
+            this.facing = moveDir;
+            const speed = 255 * PROGRESSION.getBonusSpd();
+            this.x += moveDir * speed * dt;
+            this.walkPhase += dt * 13;
+        } else {
+            this.walkPhase = 0;
+        }
+
+        if (this.yOffset < 0 || this.vy < 0) {
+            this.vy += 1550 * dt;
+            this.yOffset += this.vy * dt;
+            if (this.yOffset >= 0) {
+                this.yOffset = 0;
+                this.vy = 0;
+            }
+        }
+    },
+
+    draw(ctx, groundY) {
+        const sx = this.x - CAMERA.x;
+        const sy = groundY + this.yOffset;
+        const bob = this.yOffset === 0 && this.walkPhase > 0 ? Math.abs(Math.sin(this.walkPhase)) * 4 : 0;
+
+        ctx.save();
+        ctx.translate(sx, sy - bob);
+        ctx.scale(this.facing, 1);
+
+        ctx.save();
+        ctx.translate(0, bob - this.yOffset);
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.45)';
+        ctx.beginPath();
+        ctx.ellipse(0, 2, 24, 6, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+
+        if (this.rockSolidTimer > 0 || this.invulnTimer > 0) {
+            ctx.save();
+            ctx.strokeStyle = this.rockSolidTimer > 0 ? '#38bdf8' : '#fde047';
+            ctx.lineWidth = 2.5;
+            ctx.beginPath();
+            ctx.arc(0, -44, 34, 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.restore();
+        }
+
+        ctx.strokeStyle = '#4a2c18';
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.moveTo(-10, -28);
+        ctx.quadraticCurveTo(-32, -45, -24, -64 + Math.sin(performance.now() * 0.006) * 4);
+        ctx.stroke();
+
+        const legSwing = this.walkPhase > 0 ? Math.sin(this.walkPhase) * 9 : 0;
+        ctx.fillStyle = '#29150b';
+        ctx.fillRect(-9 + legSwing, -22, 7, 22);
+        ctx.fillRect(2 - legSwing, -22, 7, 22);
+
+        if (PROGRESSION.level >= 3 || PROGRESSION.equipped.armor) {
+            ctx.fillStyle = '#991b1b';
+            ctx.beginPath();
+            ctx.moveTo(-8, -56);
+            ctx.quadraticCurveTo(-34, -36, -38, -8);
+            ctx.lineTo(-10, -14);
+            ctx.closePath();
+            ctx.fill();
+        }
+
+        const armorId = PROGRESSION.equipped.armor;
+        const isGoldArmor = armorId === 'armor_celestial_gold' || armorId === 'armor_bull_plate';
+        ctx.fillStyle = this.rockSolidTimer > 0
+            ? '#475569'
+            : isGoldArmor
+                ? '#b45309'
+                : armorId === 'armor_iron_mail'
+                    ? '#334155'
+                    : armorId === 'armor_silk_robe'
+                        ? '#6b21a8'
+                        : '#7c4a27';
+        ctx.strokeStyle = isGoldArmor ? '#fbbf24' : '#d6a87c';
+        ctx.lineWidth = isGoldArmor ? 1.8 : 1.2;
+        ctx.beginPath();
+        ctx.roundRect(-14, -56, 28, 34, 6);
+        ctx.fill();
+        ctx.stroke();
+
+        if (isGoldArmor || armorId === 'armor_iron_mail') {
+            ctx.fillStyle = isGoldArmor ? '#d97706' : '#64748b';
+            ctx.beginPath();
+            ctx.arc(-13, -53, 7, 0, Math.PI * 2);
+            ctx.arc(13, -53, 7, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.strokeStyle = '#fef08a';
+            ctx.lineWidth = 1.2;
+            ctx.beginPath();
+            ctx.moveTo(-6, -50);
+            ctx.lineTo(0, -41);
+            ctx.lineTo(6, -50);
+            ctx.stroke();
+        }
+
+        ctx.fillStyle = '#3b2314';
+        ctx.beginPath();
+        ctx.arc(0, -68, 13, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = '#d99b66';
+        ctx.beginPath();
+        ctx.ellipse(6, -67, 8, 6, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = PROGRESSION.level >= 2 ? '#facc15' : '#fef3c7';
+        ctx.beginPath();
+        ctx.arc(9, -69, 2.3, 0, Math.PI * 2);
+        ctx.fill();
+
+        if (PROGRESSION.level >= 4 || PROGRESSION.equipped.weapon === 'weapon_ruyi_staff' || PROGRESSION.equipped.weapon === 'weapon_sovereign_rod') {
+            ctx.strokeStyle = '#f59e0b';
+            ctx.lineWidth = 3;
+            ctx.beginPath();
+            ctx.moveTo(-12, -77);
+            ctx.lineTo(12, -77);
+            ctx.stroke();
+
+            ctx.strokeStyle = '#f8fafc';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.moveTo(-8, -78);
+            ctx.quadraticCurveTo(-24, -92, -32, -84);
+            ctx.stroke();
+        }
+
+        const weaponId = PROGRESSION.equipped.weapon;
+        const swingAngle = this.attackAnimTimer > 0 ? Math.sin(this.attackAnimTimer * 28) * 1.35 : -0.35;
+        ctx.save();
+        ctx.translate(weaponId ? 6 : 15, weaponId ? -42 : -46);
+        ctx.rotate(swingAngle);
+
+        if (weaponId) {
+            const isDivineRod = weaponId === 'weapon_ruyi_staff' || weaponId === 'weapon_sovereign_rod';
+            ctx.strokeStyle = isDivineRod ? '#dc2626' : '#a8a29e';
+            ctx.lineWidth = isDivineRod ? 5.5 : 4.2;
+            ctx.beginPath();
+            ctx.moveTo(-42, 0);
+            ctx.lineTo(42, 0);
+            ctx.stroke();
+
+            ctx.fillStyle = isDivineRod ? '#fbbf24' : '#d6d3d1';
+            ctx.fillRect(-46, -3.5, 9, 7);
+            ctx.fillRect(37, -3.5, 9, 7);
+        } else {
+            const punchOffset = this.attackAnimTimer > 0 ? Math.sin(this.attackAnimTimer * 26) * 14 : 0;
+            ctx.fillStyle = '#d99b66';
+            ctx.strokeStyle = '#fde68a';
+            ctx.lineWidth = 1.4;
+            ctx.beginPath();
+            ctx.arc(punchOffset, 0, 7.5, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+        }
+        ctx.restore();
+
+        ctx.restore();
+    }
+};
+
+const COMBAT = {
+    attackCd: 0,
+    unlockLevels: { Q: 2, W: 3, E: 5, R: 7 },
+
+    isSkillUnlocked(key) {
+        return PROGRESSION.level >= (this.unlockLevels[key] || 99);
+    },
+
+    update(dt) {
+        if (this.attackCd > 0) this.attackCd = Math.max(0, this.attackCd - dt);
+    },
+
+    lightAttack() {
+        if (this.attackCd > 0) return;
+        this.attackCd = Math.max(0.22, 0.36 / PROGRESSION.getBonusSpd());
+        PLAYER.attackAnimTimer = 0.26;
+        PLAYER.comboStep = (PLAYER.comboStep % 3) + 1;
+        PLAYER.focus = Math.min(3, PLAYER.focus + 1);
+        SOUND.playHit(false);
+
+        const hasWeapon = Boolean(PROGRESSION.equipped.weapon);
+        const hitX = PLAYER.x + PLAYER.facing * (hasWeapon ? 65 : 52);
+        const hitY = GAME.groundY + PLAYER.yOffset - 42;
+        EFFECTS.spawnSlash(hitX, hitY, PLAYER.facing, hasWeapon ? '#fbbf24' : '#fde68a', hasWeapon ? 64 : 46);
+        EFFECTS.spawnBurst(hitX, hitY, hasWeapon ? '#fbbf24' : '#fb923c', 7);
+
+        const mult = PLAYER.comboStep === 3 ? 1.45 : 1.0;
+        const dmg = Math.max(8, Math.round(PROGRESSION.getTotalAtk() * mult));
+
+        for (const e of ENEMY.list) {
+            if (e.hp <= 0) continue;
+            if (Math.abs(e.x - hitX) <= (hasWeapon ? 88 : 70)) {
+                ENEMY.damageEnemy(e, dmg, '#fde047', PLAYER.comboStep === 3 ? '연격' : (hasWeapon ? '' : '주먹'));
+            }
+        }
+    },
+
+    heavyAttack() {
+        if (this.attackCd > 0) return;
+        this.attackCd = 0.58;
+        PLAYER.attackAnimTimer = 0.4;
+        const focusBonus = 1 + PLAYER.focus * 0.55;
+        const label = PLAYER.focus >= 3 ? '제천벽곤' : (PLAYER.focus > 0 ? '곤세강타' : (PROGRESSION.equipped.weapon ? '강타' : '필살권'));
+        PLAYER.focus = 0;
+
+        SOUND.playHit(true);
+        CAMERA.addShake(11 * focusBonus);
+
+        const hitX = PLAYER.x + PLAYER.facing * 75;
+        const hitY = GAME.groundY + PLAYER.yOffset - 42;
+        EFFECTS.spawnSlash(hitX, hitY, PLAYER.facing, '#f97316', 92);
+        EFFECTS.spawnBurst(hitX, hitY, '#f97316', 18);
+
+        const dmg = Math.max(15, Math.round(PROGRESSION.getTotalAtk() * 1.85 * focusBonus));
+        for (const e of ENEMY.list) {
+            if (e.hp <= 0) continue;
+            if (Math.abs(e.x - hitX) <= 115) {
+                ENEMY.damageEnemy(e, dmg, '#fb923c', label);
+            }
+        }
+    },
+
+    useSkill(key) {
+        if (!this.isSkillUnlocked(key)) {
+            UI.toast(`[${key}] 신통력은 LV.${this.unlockLevels[key]}에 개방됩니다!`, 'warn');
+            return;
+        }
+        if (PLAYER.cooldowns[key] > 0) return;
+        const costs = { Q: 22, W: 18, E: 35, R: 55 };
+        const cds = { Q: 8, W: 7, E: 14, R: 18 };
+        if (PROGRESSION.sp < costs[key]) {
+            UI.toast('선기(SP)가 부족합니다!', 'warn');
+            return;
+        }
+        PROGRESSION.sp -= costs[key];
+        PLAYER.cooldowns[key] = cds[key];
+        SOUND.playSkill();
+
+        if (key === 'Q') {
+            UI.toast('정지술 발동! 요괴들의 움직임이 멈춥니다.', 'skill');
+            EFFECTS.spawnBurst(PLAYER.x, GAME.groundY - 40, '#facc15', 24);
+            for (const e of ENEMY.list) {
+                if (e.hp > 0 && Math.abs(e.x - PLAYER.x) <= 420) {
+                    e.stunTimer = 4.2;
+                }
+            }
+        } else if (key === 'W') {
+            UI.toast('동기화신! 금강석화로 몸을 굳히고 곤세를 채웁니다.', 'skill');
+            PLAYER.rockSolidTimer = 3.2;
+            PLAYER.invulnTimer = Math.max(PLAYER.invulnTimer, 2.2);
+            PLAYER.focus = 3;
+            EFFECTS.spawnBurst(PLAYER.x, GAME.groundY - 40, '#38bdf8', 20);
+        } else if (key === 'E') {
+            UI.toast('신외분신술! 일곱 분신이 사방에서 몰려옵니다!', 'skill');
+            CAMERA.addShake(10);
+            EFFECTS.spawnBurst(PLAYER.x, GAME.groundY - 40, '#fbbf24', 28);
+            EFFECTS.spawnClones(PLAYER.x, GAME.groundY, 7);
+        } else if (key === 'R') {
+            UI.toast('궁극기 · 법천상지! 하늘을 가르는 초강타가 내리꽂힙니다!', 'skill');
+            CAMERA.addShake(22);
+            PLAYER.attackAnimTimer = 0.5;
+            const dmg = Math.max(45, Math.round(PROGRESSION.getTotalAtk() * 3.4));
+            for (const e of ENEMY.list) {
+                if (e.hp <= 0) continue;
+                if (Math.abs(e.x - PLAYER.x) <= 380) {
+                    EFFECTS.spawnBurst(e.x, GAME.groundY - 45, '#ef4444', 20);
+                    ENEMY.damageEnemy(e, dmg, '#f87171', '법천상지');
+                }
+            }
+        }
+    }
+};
+
+const ENEMY = {
+    list: [],
+
+    clearAll() {
+        this.list = [];
+    },
+
+    spawn(template, x, isBoss = false) {
+        const enemy = {
+            ...template,
+            x,
+            isBoss,
+            stunTimer: 0,
+            attackTimer: 1.1 + Math.random() * 0.9,
+            walkPhase: Math.random() * Math.PI * 2
+        };
+        this.list.push(enemy);
+        return enemy;
+    },
+
+    rollMobLoot(enemy) {
+        const roll = Math.random();
+        if (roll < 0.28) {
+            const armorPool = ['armor_ragged', 'armor_silk_robe', 'armor_iron_mail'];
+            const pick = armorPool[Math.min(armorPool.length - 1, Math.floor((WAVE.round - 1) / 3))];
+            PROGRESSION.addItem(pick);
+        } else if (roll < 0.52) {
+            PROGRESSION.addItem(WAVE.round >= 5 ? 'relic_hairpin' : 'relic_bead');
+        } else if (roll < 0.78) {
+            const slot = 1 + (Math.floor(Math.random() * 6));
+            PROGRESSION.potions[slot] = (PROGRESSION.potions[slot] || 0) + 1;
+            UI.toast(`요괴에게서 [${slot}번 영약] 획득!`, 'info');
+        }
+    },
+
+    damageEnemy(enemy, amount, color = '#fbbf24', label = '') {
+        if (!enemy || enemy.hp <= 0) return;
+        enemy.hp = Math.max(0, enemy.hp - amount);
+        EFFECTS.spawnDamage(enemy.x, GAME.groundY - 75, amount, color, label);
+
+        if (enemy.hp <= 0) {
+            EFFECTS.spawnBurst(enemy.x, GAME.groundY - 45, '#fbbf24', enemy.isBoss ? 36 : 16);
+            PROGRESSION.gainRewards(enemy.exp, enemy.gold);
+            if (enemy.isBoss) {
+                UI.toast(`보스 [${enemy.name}] 격파!`, 'boss');
+                CAMERA.addShake(18);
+                if (enemy.bossWeapon) PROGRESSION.addItem(enemy.bossWeapon);
+                if (enemy.bossArmor) PROGRESSION.addItem(enemy.bossArmor);
+                if (WAVE.round >= 7) PROGRESSION.addItem('relic_hairpin');
+            } else {
+                this.rollMobLoot(enemy);
+            }
+        }
+    },
+
+    update(dt) {
+        for (let i = this.list.length - 1; i >= 0; i--) {
+            const e = this.list[i];
+            if (e.hp <= 0) {
+                this.list.splice(i, 1);
+                continue;
+            }
+            if (e.stunTimer > 0) {
+                e.stunTimer = Math.max(0, e.stunTimer - dt);
+                continue;
+            }
+
+            const dx = PLAYER.x - e.x;
+            const dist = Math.abs(dx);
+            const dir = dx >= 0 ? 1 : -1;
+            const range = e.isBoss ? 92 : 64;
+
+            if (dist > range) {
+                e.x += dir * e.speed * dt;
+                e.walkPhase += dt * 10;
+            } else {
+                e.attackTimer -= dt;
+                if (e.attackTimer <= 0) {
+                    e.attackTimer = e.isBoss ? 1.45 : 1.85;
+                    EFFECTS.spawnSlash(PLAYER.x, GAME.groundY - 40, dir, '#ef4444', e.isBoss ? 84 : 56);
+                    if (PLAYER.invulnTimer <= 0) {
+                        const rawDmg = Math.max(4, e.atk - Math.floor(PROGRESSION.getTotalDef() * 0.45));
+                        PROGRESSION.hp = Math.max(0, PROGRESSION.hp - rawDmg);
+                        EFFECTS.spawnDamage(PLAYER.x, GAME.groundY - 75, rawDmg, '#f87171', '피격');
+                        CAMERA.addShake(e.isBoss ? 14 : 7);
+                        if (PROGRESSION.hp <= 0) {
+                            GAME.onPlayerDefeat();
+                            return;
+                        }
+                    } else {
+                        EFFECTS.spawnDamage(PLAYER.x, GAME.groundY - 75, 0, '#38bdf8', '회피/금강');
+                    }
+                }
+            }
+        }
+    },
+
+    draw(ctx, groundY) {
+        for (const e of this.list) {
+            if (e.hp <= 0) continue;
+            const sx = e.x - CAMERA.x;
+            const sy = groundY;
+            const scale = e.isBoss ? 1.55 : 1.0;
+            const dir = PLAYER.x >= e.x ? 1 : -1;
+
+            ctx.save();
+            ctx.translate(sx, sy);
+            ctx.scale(dir * scale, scale);
+
+            if (e.stunTimer > 0) {
+                ctx.shadowColor = '#facc15';
+                ctx.shadowBlur = 16;
+            }
+
+            // 다리
+            const step = Math.sin(e.walkPhase) * 7;
+            ctx.fillStyle = '#1e1b4b';
+            ctx.fillRect(-11 + step, -24, 8, 24);
+            ctx.fillRect(3 - step, -24, 8, 24);
+
+            // 갑주/몸통
+            ctx.fillStyle = e.color || '#4c1d95';
+            ctx.strokeStyle = e.isBoss ? '#fbbf24' : '#a855f7';
+            ctx.lineWidth = 2.2;
+            ctx.beginPath();
+            ctx.roundRect(-16, -60, 32, 38, 7);
+            ctx.fill();
+            ctx.stroke();
+
+            // 보스 후광 및 중갑 장식
+            if (e.isBoss) {
+                ctx.strokeStyle = 'rgba(251, 191, 36, 0.55)';
+                ctx.lineWidth = 2;
+                ctx.beginPath();
+                ctx.arc(0, -56, 44 + Math.sin(performance.now() * 0.005) * 3, 0, Math.PI * 2);
+                ctx.stroke();
+
+                ctx.fillStyle = '#991b1b';
+                ctx.beginPath();
+                ctx.moveTo(-14, -56);
+                ctx.lineTo(-26, -34);
+                ctx.lineTo(-10, -26);
+                ctx.closePath();
+                ctx.fill();
+            }
+
+            // 머리 & 뿔
+            ctx.fillStyle = e.isBoss ? '#7f1d1d' : '#311042';
+            ctx.beginPath();
+            ctx.arc(0, -72, 13, 0, Math.PI * 2);
+            ctx.fill();
+
+            ctx.fillStyle = '#fde047';
+            ctx.beginPath();
+            ctx.moveTo(-9, -80);
+            ctx.lineTo(-16, -96);
+            ctx.lineTo(-3, -83);
+            ctx.moveTo(9, -80);
+            ctx.lineTo(16, -96);
+            ctx.lineTo(3, -83);
+            ctx.fill();
+
+            // 붉은 눈
+            ctx.fillStyle = '#ef4444';
+            ctx.beginPath();
+            ctx.arc(6, -73, 2.5, 0, Math.PI * 2);
+            ctx.fill();
+
+            ctx.restore();
+
+            // 일반 요괴 미니 체력바
+            if (!e.isBoss) {
+                const bw = 44;
+                const ratio = Math.max(0, e.hp / e.maxHp);
+                ctx.fillStyle = 'rgba(0,0,0,0.65)';
+                ctx.fillRect(sx - bw / 2, sy - 96 * scale, bw, 5);
+                ctx.fillStyle = '#ef4444';
+                ctx.fillRect(sx - bw / 2, sy - 96 * scale, bw * ratio, 5);
+            }
+        }
+    }
+};
+
+const WAVE = {
+    round: 1,
+    phase: 'MOBS',
+    mobsRemainingToSpawn: 0,
+    spawnTimer: 0,
+    clearDelay: 0,
+
+    startRound(r) {
+        this.round = Math.max(1, Math.min(CONFIG.MAX_ROUNDS, r));
+        this.phase = 'MOBS';
+        this.mobsRemainingToSpawn = 3 + Math.floor(this.round * 0.6);
+        this.spawnTimer = 0.4;
+        UI.toast(`제 ${this.round} / ${CONFIG.MAX_ROUNDS} 라운드 시작!`, 'info');
+    },
+
+    spawnMob() {
+        const scale = 1 + (this.round - 1) * 0.24;
+        const pool = [
+            { name: '거미굴 새끼거미', color: '#4c1d95' },
+            { name: '흑풍 돼지졸개', color: '#831843' },
+            { name: '황풍 사막요괴', color: '#92400e' },
+            { name: '천계 금갑병사', color: '#78350f' }
+        ];
+        const tpl = pool[(this.round + this.mobsRemainingToSpawn) % pool.length];
+        const side = Math.random() < 0.5 ? 1 : -1;
+        const spawnX = PLAYER.x + side * (460 + Math.random() * 140);
+
+        ENEMY.spawn({
+            name: tpl.name,
+            color: tpl.color,
+            hp: Math.round(58 * scale),
+            maxHp: Math.round(58 * scale),
+            atk: Math.round(10 * scale),
+            speed: Math.min(210, 112 + this.round * 4.5),
+            exp: Math.round(35 * scale),
+            gold: Math.round(22 * scale)
+        }, spawnX, false);
+    },
+
+    spawnBoss() {
+        const scale = 1 + (this.round - 1) * 0.34;
+        const b = CONFIG.BOSSES[this.round] || CONFIG.BOSSES[CONFIG.MAX_ROUNDS];
+
+        ENEMY.spawn({
+            name: b.name,
+            title: b.title,
+            color: b.color,
+            bossWeapon: b.weapon,
+            bossArmor: b.armor,
+            hp: Math.round(280 * scale),
+            maxHp: Math.round(280 * scale),
+            atk: Math.round(21 * scale),
+            speed: Math.min(235, 128 + this.round * 5.5),
+            exp: Math.round(160 * scale),
+            gold: Math.round(110 * scale)
+        }, PLAYER.x + 480, true);
+
+        UI.toast(`${b.title} · ${b.name} 등장!`, 'boss');
+        CAMERA.addShake(16);
+    },
+
+    update(dt) {
+        if (GAME.state !== 'PLAYING') return;
+
+        if (this.phase === 'MOBS') {
+            if (this.mobsRemainingToSpawn > 0) {
+                this.spawnTimer -= dt;
+                if (this.spawnTimer <= 0) {
+                    this.spawnTimer = 1.0;
+                    this.mobsRemainingToSpawn--;
+                    this.spawnMob();
+                }
+            } else if (ENEMY.list.length === 0) {
+                this.phase = 'BOSS';
+                this.spawnBoss();
+            }
+        } else if (this.phase === 'BOSS') {
+            const aliveBoss = ENEMY.list.some(e => e.isBoss && e.hp > 0);
+            if (!aliveBoss && ENEMY.list.length === 0) {
+                if (this.round >= CONFIG.MAX_ROUNDS) {
+                    GAME.startJadeEmperorDuel();
+                    return;
+                }
+                this.phase = 'CLEARED_WAIT';
+                this.clearDelay = 1.6;
+                UI.toast(`제 ${this.round} 단계 보스 격파 완료!`, 'info');
+            }
+        } else if (this.phase === 'CLEARED_WAIT') {
+            this.clearDelay -= dt;
+            if (this.clearDelay <= 0) {
+                this.startRound(this.round + 1);
+            }
+        }
+    }
+};
+
+const MAP = {
+    shrineX: 220,
+
+    update() {
+        const prompt = document.getElementById('interact-prompt');
+        if (!prompt) return;
+        const near = Math.abs(PLAYER.x - this.shrineX) < 75;
+        prompt.classList.toggle('hidden', !near);
+    },
+
+    interact() {
+        if (Math.abs(PLAYER.x - this.shrineX) < 75) {
+            PROGRESSION.hp = PROGRESSION.getMaxHp();
+            PROGRESSION.sp = PROGRESSION.getMaxSp();
+            EFFECTS.spawnBurst(this.shrineX, GAME.groundY - 35, '#fde047', 22);
+            UI.toast('선단 제단에서 기혈과 선기가 완전히 회복되었습니다.', 'info');
+        }
+    },
+
+    draw(ctx, w, h, groundY) {
+        // 하늘 그라디언트
+        const sky = ctx.createLinearGradient(0, 0, 0, groundY);
+        if (WAVE.round <= 6) {
+            sky.addColorStop(0, '#09040a');
+            sky.addColorStop(0.55, '#260b14');
+            sky.addColorStop(1, '#451218');
+        } else if (WAVE.round <= 14) {
+            sky.addColorStop(0, '#060a14');
+            sky.addColorStop(0.55, '#132038');
+            sky.addColorStop(1, '#293241');
+        } else {
+            sky.addColorStop(0, '#140705');
+            sky.addColorStop(0.55, '#3b1509');
+            sky.addColorStop(1, '#6b290d');
+        }
+        ctx.fillStyle = sky;
+        ctx.fillRect(0, 0, w, groundY);
+
+        // 거대한 붉은/황금 만월
+        const moonX = w * 0.72 - ((CAMERA.x * 0.04) % w);
+        const moonY = groundY * 0.34;
+        const moonGrad = ctx.createRadialGradient(moonX, moonY, 12, moonX, moonY, 125);
+        moonGrad.addColorStop(0, '#fff7ed');
+        moonGrad.addColorStop(0.35, '#ef4444');
+        moonGrad.addColorStop(1, 'rgba(153, 27, 27, 0)');
+        ctx.fillStyle = moonGrad;
+        ctx.beginPath();
+        ctx.arc(moonX, moonY, 125, 0, Math.PI * 2);
+        ctx.fill();
+
+        // 원경 산맥 실루엣
+        ctx.fillStyle = '#12090e';
+        const span = 260;
+        const startIdx = Math.floor((CAMERA.x * 0.25) / span) - 1;
+        const count = Math.ceil(w / span) + 3;
+        for (let i = 0; i < count; i++) {
+            const idx = startIdx + i;
+            const mx = idx * span - CAMERA.x * 0.25;
+            const peakH = 110 + Math.abs(Math.sin(idx * 1.7)) * 95;
+            ctx.beginPath();
+            ctx.moveTo(mx, groundY);
+            ctx.lineTo(mx + span * 0.5, groundY - peakH);
+            ctx.lineTo(mx + span, groundY);
+            ctx.closePath();
+            ctx.fill();
+        }
+
+        // 중경 석주 및 붉은 등불
+        const pSpan = 380;
+        const pStart = Math.floor((CAMERA.x * 0.6) / pSpan) - 1;
+        const pCount = Math.ceil(w / pSpan) + 3;
+        const sway = Math.sin(performance.now() * 0.0025) * 5;
+        for (let i = 0; i < pCount; i++) {
+            const idx = pStart + i;
+            const px = idx * pSpan - CAMERA.x * 0.6;
+            ctx.fillStyle = '#1c1412';
+            ctx.fillRect(px, groundY - 220, 26, 220);
+
+            // 석주 기단 & 금장
+            ctx.fillStyle = '#291d18';
+            ctx.fillRect(px - 6, groundY - 18, 38, 18);
+            ctx.fillStyle = '#b45309';
+            ctx.fillRect(px - 2, groundY - 196, 30, 6);
+
+            // 등불 발광
+            ctx.save();
+            ctx.fillStyle = '#dc2626';
+            ctx.shadowColor = '#ef4444';
+            ctx.shadowBlur = 14;
+            ctx.beginPath();
+            ctx.arc(px + 34 + sway, groundY - 165, 8, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.restore();
+        }
+
+        // 부유하는 영기/불꽃 입자
+        ctx.save();
+        ctx.fillStyle = 'rgba(251, 191, 36, 0.45)';
+        for (let i = 0; i < 14; i++) {
+            const emX = ((i * 197 - CAMERA.x * 0.45 + performance.now() * 0.025) % (w + 80) + (w + 80)) % (w + 80) - 40;
+            const emY = groundY - 35 - ((i * 61 + performance.now() * 0.03) % Math.max(120, groundY - 60));
+            ctx.beginPath();
+            ctx.arc(emX, emY, 1.8 + (i % 2), 0, Math.PI * 2);
+            ctx.fill();
+        }
+        ctx.restore();
+
+        // 선단 제단 오브
+        const shrineScreenX = this.shrineX - CAMERA.x;
+        if (shrineScreenX > -60 && shrineScreenX < w + 60) {
+            const floatY = Math.sin(performance.now() * 0.004) * 6;
+            ctx.save();
+            ctx.translate(shrineScreenX, groundY - 34 + floatY);
+            ctx.fillStyle = '#facc15';
+            ctx.shadowColor = '#f59e0b';
+            ctx.shadowBlur = 18;
+            ctx.beginPath();
+            ctx.moveTo(0, -14);
+            ctx.lineTo(12, 0);
+            ctx.lineTo(0, 14);
+            ctx.lineTo(-12, 0);
+            ctx.closePath();
+            ctx.fill();
+            ctx.restore();
+        }
+
+        // 대지 지면
+        const gGrad = ctx.createLinearGradient(0, groundY, 0, h);
+        gGrad.addColorStop(0, '#291d18');
+        gGrad.addColorStop(1, '#0c0807');
+        ctx.fillStyle = gGrad;
+        ctx.fillRect(0, groundY, w, h - groundY);
+
+        ctx.strokeStyle = 'rgba(245, 158, 11, 0.35)';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(0, groundY);
+        ctx.lineTo(w, groundY);
+        ctx.stroke();
+    }
+};
+
+const STORY = {
+    queue: [],
+    index: 0,
+    scripts: {
+        opening: [
+            { speaker: '어린 원숭이', text: '여의봉도, 황금갑옷도, 신통력도 사라졌다. 남은 것은 붉은 달빛 아래 두 주먹뿐.' },
+            { speaker: '어린 원숭이', text: '하지만 가슴 한구석에 잊혀지지 않는 어떤 여인의 온기가 남아 나를 이끈다.' },
+            { speaker: '천공의 목소리', text: '10단계의 요괴와 신장들을 꺾고 천공의 끝으로 오라. 그곳에 옥황상제와 진실이 있다.' }
+        ],
+        jade_emperor_intro: [
+            { speaker: '옥황상제', text: '맨주먹의 미물에서 여기까지 기어올랐구나. 네가 찾던 그 여인의 기억은 이미 하늘의 별이 되었다.' },
+            { speaker: '제천의 후예', text: '기억을 지웠어도, 이 주먹과 여의봉이 부수는 것은 너의 거짓된 천공이다!' }
+        ],
+        final_woman: [
+            { speaker: '옥황상제', text: '크윽... 천공의 질서가 무너지는가...!' },
+            { speaker: '붉은 비단 여인', text: '오랜 시간이 걸렸네요. 이름을 잃어버려도, 언제나 저를 찾아오셨군요.' },
+            { speaker: '제천의 후예', text: '당신이었구나... 이제 그 누구도, 그 어떤 하늘도 우리를 갈라놓을 수 없어.' }
+        ]
+    },
+
+    playCutscene(key) {
+        const lines = this.scripts[key];
+        if (!lines || lines.length === 0) {
+            GAME.state = 'PLAYING';
+            return;
+        }
+        this.queue = lines;
+        this.index = 0;
+        GAME.state = 'CUTSCENE';
+        document.body.classList.add('cinematic-active');
+        document.getElementById('hud-ui').classList.add('hidden');
+        document.getElementById('cutscene-ui').classList.remove('hidden');
+        this.renderLine();
+    },
+
+    renderLine() {
+        const item = this.queue[this.index];
+        if (!item) return;
+        document.getElementById('cutscene-speaker').textContent = item.speaker;
+        document.getElementById('cutscene-text').textContent = item.text;
+    },
+
+    nextLine() {
+        this.index++;
+        if (this.index >= this.queue.length) {
+            const finishedKey = this.queue === this.scripts.final_woman ? 'FINAL_WOMAN' : 'NORMAL';
+            document.getElementById('cutscene-ui').classList.add('hidden');
+            document.body.classList.remove('cinematic-active');
+            if (finishedKey === 'FINAL_WOMAN') {
+                GAME.onVictory();
+                return;
+            }
+            GAME.state = 'PLAYING';
+            document.getElementById('hud-ui').classList.remove('hidden');
+            if (WAVE.round === 1 && ENEMY.list.length === 0 && WAVE.mobsRemainingToSpawn === 0 && !GAME.jadeEmperorPhase) {
+                WAVE.startRound(1);
+            }
+            return;
+        }
+        this.renderLine();
+    }
+};
+
+const PROGRESSION = {
+    level: 1,
+    exp: 0,
+    expToNext: 85,
+    statPoints: 0,
+    baseAtk: 14,
+    baseMaxHp: 150,
+    baseDef: 6,
+    bonusSpdPct: 0,
+    baseMaxSp: 100,
+    hp: 150,
+    sp: 100,
+    gold: 100,
+    potions: { 1: 3, 2: 2, 3: 2, 4: 1, 5: 1, 6: 1 },
+    buffs: { atkTimer: 0, spdTimer: 0 },
+    // 처음에는 맨주먹과 기본 가죽옷으로 시작(여의봉 없음)
+    equipped: { weapon: null, armor: 'armor_ragged', relic: null },
+    inventory: ['armor_ragged'],
+
+    getMaxHp() {
+        let bonus = 0;
+        for (const k of Object.values(this.equipped)) {
+            if (k && CONFIG.ITEMS[k]?.hp) bonus += CONFIG.ITEMS[k].hp;
+        }
+        return this.baseMaxHp + bonus;
+    },
+
+    getMaxSp() { return this.baseMaxSp; },
+
+    getTotalAtk() {
+        let bonus = 0;
+        for (const k of Object.values(this.equipped)) {
+            if (k && CONFIG.ITEMS[k]?.atk) bonus += CONFIG.ITEMS[k].atk;
+        }
+        const mult = this.buffs.atkTimer > 0 ? 1.4 : 1.0;
+        return Math.round((this.baseAtk + bonus) * mult);
+    },
+
+    getTotalDef() {
+        let bonus = 0;
+        for (const k of Object.values(this.equipped)) {
+            if (k && CONFIG.ITEMS[k]?.def) bonus += CONFIG.ITEMS[k].def;
+        }
+        const mult = PLAYER.rockSolidTimer > 0 ? 2.5 : 1.0;
+        return Math.round((this.baseDef + bonus) * mult);
+    },
+
+    getBonusSpd() {
+        const buffMult = this.buffs.spdTimer > 0 ? 1.35 : 1.0;
+        return (1 + this.bonusSpdPct / 100) * buffMult;
+    },
+
+    gainRewards(expGain, goldGain) {
+        this.exp += expGain;
+        this.gold += goldGain;
+        while (this.exp >= this.expToNext) {
+            this.exp -= this.expToNext;
+            this.level++;
+            this.expToNext = Math.round(this.expToNext * 1.3);
+            this.statPoints += 3;
+            this.hp = this.getMaxHp();
+            this.sp = this.getMaxSp();
+            const unlockMsg = this.level === 2 ? ' · [Q] 정지술 개방!'
+                : this.level === 3 ? ' · [W] 동기화신 개방!'
+                : this.level === 5 ? ' · [E] 신외분신술 개방!'
+                : this.level === 7 ? ' · [R] 궁극기 법천상지 개방!' : '';
+            UI.toast(`경지 상승! LV.${this.level} (수련 +3)${unlockMsg}`, 'info');
+        }
+    },
+
+    allocateStat(statKey) {
+        if (this.statPoints <= 0) {
+            UI.toast('남은 수련 포인트가 없습니다.', 'warn');
+            return;
+        }
+        this.statPoints--;
+        if (statKey === 'atk') this.baseAtk += 5;
+        else if (statKey === 'hp') { this.baseMaxHp += 35; this.hp = Math.min(this.getMaxHp(), this.hp + 35); }
+        else if (statKey === 'def') this.baseDef += 4;
+        else if (statKey === 'spd') this.bonusSpdPct += 6;
+        else if (statKey === 'sp') { this.baseMaxSp += 20; this.sp = Math.min(this.getMaxSp(), this.sp + 20); }
+        UI.refreshStatsModal();
+        UI.updateHud();
+    },
+
+    addItem(itemId) {
+        if (!this.inventory.includes(itemId)) this.inventory.push(itemId);
+        this.equipItem(itemId);
+    },
+
+    equipItem(itemId) {
+        const item = CONFIG.ITEMS[itemId];
+        if (!item || !item.slot) return;
+        this.equipped[item.slot] = itemId;
+        this.hp = Math.min(this.getMaxHp(), this.hp);
+        UI.toast(`[${item.name}] 장착 완료`, 'info');
+        UI.refreshInventoryModal();
+    },
+
+    usePotion(slot) {
+        if ((this.potions[slot] || 0) <= 0) {
+            UI.toast('해당 영약이 떨어졌습니다.', 'warn');
+            return;
+        }
+        this.potions[slot]--;
+        SOUND.playSkill();
+
+        if (slot === 1) {
+            this.hp = Math.min(this.getMaxHp(), this.hp + 95);
+            UI.toast('천계 선단 복용! 기혈 +95', 'info');
+        } else if (slot === 2) {
+            this.sp = Math.min(this.getMaxSp(), this.sp + 65);
+            UI.toast('선기 단약 복용! 선기 +65', 'info');
+        } else if (slot === 3) {
+            this.buffs.atkTimer = 12;
+            UI.toast('호랑이 강골환! 12초간 공격력 +40%', 'info');
+        } else if (slot === 4) {
+            PLAYER.invulnTimer = Math.max(PLAYER.invulnTimer, 6.0);
+            UI.toast('금강불괴단! 6초간 무적 상태', 'info');
+        } else if (slot === 5) {
+            this.buffs.spdTimer = 10;
+            UI.toast('뇌전신속단! 10초간 이동·공격 속도 +35%', 'info');
+        } else if (slot === 6) {
+            this.hp = this.getMaxHp();
+            this.sp = this.getMaxSp();
+            UI.toast('반도 불사약! 기혈과 선기 완전 회복', 'info');
+        }
+    },
+
+    updateBuffs(dt) {
+        if (this.buffs.atkTimer > 0) this.buffs.atkTimer = Math.max(0, this.buffs.atkTimer - dt);
+        if (this.buffs.spdTimer > 0) this.buffs.spdTimer = Math.max(0, this.buffs.spdTimer - dt);
+    }
+};
+
+const UI = {
+    toast(msg, type = 'info') {
+        const container = document.getElementById('toast-container');
+        if (!container) return;
+        const el = document.createElement('div');
+        const borderColor = type === 'boss' ? 'border-red-500 text-red-200 bg-red-950/90'
+            : type === 'warn' ? 'border-amber-500 text-amber-200 bg-stone-900/95'
+            : 'border-amber-400/70 text-amber-100 bg-stone-950/90';
+        el.className = `px-4 py-2 rounded-xl border text-xs sm:text-sm font-bold shadow-xl transition-opacity duration-300 ${borderColor}`;
+        el.textContent = msg;
+        container.appendChild(el);
+        setTimeout(() => {
+            el.style.opacity = '0';
+            setTimeout(() => el.remove(), 300);
+        }, 2200);
+    },
+
+    hasOpenModal() {
+        return ['modal-stats', 'modal-inventory', 'modal-shop', 'modal-pause'].some((id) => {
+            const el = document.getElementById(id);
+            return el && !el.classList.contains('hidden');
+        });
+    },
+
+    toggleModal(id) {
+        const el = document.getElementById(id);
+        if (!el) return;
+        const willOpen = el.classList.contains('hidden');
+        ['modal-stats', 'modal-inventory', 'modal-shop'].forEach((mId) => {
+            const m = document.getElementById(mId);
+            if (m) { m.classList.add('hidden'); m.classList.remove('flex'); }
+        });
+        if (willOpen) {
+            el.classList.remove('hidden');
+            el.classList.add('flex');
+            if (id === 'modal-stats') this.refreshStatsModal();
+            if (id === 'modal-inventory') this.refreshInventoryModal();
+            if (id === 'modal-shop') this.refreshShopModal();
+        }
+    },
+
+    openShop() { this.toggleModal('modal-shop'); },
+
+    refreshStatsModal() {
+        document.getElementById('stat-points-avail').textContent = PROGRESSION.statPoints;
+        document.getElementById('stat-val-atk').textContent = PROGRESSION.getTotalAtk();
+        document.getElementById('stat-val-hp').textContent = PROGRESSION.getMaxHp();
+        document.getElementById('stat-val-def').textContent = PROGRESSION.getTotalDef();
+        document.getElementById('stat-val-spd').textContent = `${Math.round(PROGRESSION.getBonusSpd() * 100)}%`;
+        document.getElementById('stat-val-sp').textContent = PROGRESSION.getMaxSp();
+    },
+
+    refreshInventoryModal() {
+        const list = document.getElementById('inventory-list');
+        if (!list) return;
+        list.innerHTML = '';
+        for (const id of PROGRESSION.inventory) {
+            const item = CONFIG.ITEMS[id];
+            if (!item) continue;
+            const equipped = PROGRESSION.equipped[item.slot] === id;
+            const card = document.createElement('div');
+            card.className = `p-3 rounded-xl border ${equipped ? 'border-amber-400 bg-amber-950/30' : 'border-stone-800 bg-stone-900'}`;
+            card.innerHTML = `
+                <div class="flex items-center justify-between mb-1">
+                    <span class="font-bold text-sm text-amber-100">${item.name}</span>
+                    <button class="px-2.5 py-1 rounded text-xs font-bold cursor-pointer ${equipped ? 'bg-amber-600 text-white' : 'bg-stone-700 hover:bg-stone-600 text-amber-200'}">
+                        ${equipped ? '장착중' : '장착'}
+                    </button>
+                </div>
+                <p class="text-xs text-stone-400">${item.desc}</p>
+            `;
+            card.querySelector('button').addEventListener('click', () => PROGRESSION.equipItem(id));
+            list.appendChild(card);
+        }
+    },
+
+    refreshShopModal() {
+        document.getElementById('shop-gold').textContent = PROGRESSION.gold;
+        const list = document.getElementById('shop-list');
+        if (!list) return;
+        list.innerHTML = '';
+        for (const entry of CONFIG.SHOP_ITEMS) {
+            const row = document.createElement('div');
+            row.className = 'flex items-center justify-between p-2.5 rounded-xl bg-stone-900 border border-stone-800';
+            row.innerHTML = `
+                <div>
+                    <div class="text-sm font-bold text-amber-100">${entry.name}</div>
+                    <div class="text-xs text-stone-400">${entry.desc}</div>
+                </div>
+                <button class="px-3 py-1.5 rounded-lg bg-amber-700 hover:bg-amber-600 text-xs font-bold text-white cursor-pointer">
+                    ${entry.cost} 영석
+                </button>
+            `;
+            row.querySelector('button').addEventListener('click', () => {
+                if (PROGRESSION.gold < entry.cost) {
+                    this.toast('영석이 부족합니다.', 'warn');
+                    return;
+                }
+                PROGRESSION.gold -= entry.cost;
+                if (entry.type === 'potion') {
+                    PROGRESSION.potions[entry.slot] = (PROGRESSION.potions[entry.slot] || 0) + 1;
+                    this.toast(`${entry.name} 구매 완료`, 'info');
+                } else if (entry.type === 'equip') {
+                    PROGRESSION.addItem(entry.itemId);
+                }
+                this.refreshShopModal();
+            });
+            list.appendChild(row);
+        }
+    },
+
+    updateHud() {
+        if (GAME.state !== 'PLAYING') return;
+        const maxHp = PROGRESSION.getMaxHp();
+        const maxSp = PROGRESSION.getMaxSp();
+        document.getElementById('hud-level').textContent = PROGRESSION.level;
+        document.getElementById('hud-gold').textContent = PROGRESSION.gold;
+        document.getElementById('hud-hp-text').textContent = `${Math.ceil(PROGRESSION.hp)} / ${maxHp}`;
+        document.getElementById('hud-hp-bar').style.width = `${Math.max(0, Math.min(100, (PROGRESSION.hp / maxHp) * 100))}%`;
+        document.getElementById('hud-sp-text').textContent = `${Math.ceil(PROGRESSION.sp)} / ${maxSp}`;
+        document.getElementById('hud-sp-bar').style.width = `${Math.max(0, Math.min(100, (PROGRESSION.sp / maxSp) * 100))}%`;
+        document.getElementById('hud-exp-text').textContent = `${PROGRESSION.exp} / ${PROGRESSION.expToNext}`;
+        document.getElementById('hud-exp-bar').style.width = `${Math.max(0, Math.min(100, (PROGRESSION.exp / PROGRESSION.expToNext) * 100))}%`;
+
+        const badge = document.getElementById('stat-point-badge');
+        if (PROGRESSION.statPoints > 0) {
+            badge.textContent = PROGRESSION.statPoints;
+            badge.classList.remove('hidden');
+        } else {
+            badge.classList.add('hidden');
+        }
+
+        const regionName = GAME.jadeEmperorPhase
+            ? '최종결전: 능소보전 옥황상제'
+            : WAVE.round <= 3 ? '제1막: 화과산 · 거미와 돼지 요괴'
+            : WAVE.round <= 6 ? '제2막: 마계 · 우마왕의 시련'
+            : '제3막: 천공 · 신장들의 관문';
+        document.getElementById('hud-region').textContent = regionName;
+        document.getElementById('hud-round').textContent = GAME.jadeEmperorPhase ? '최종전(옥황)' : WAVE.round;
+        document.getElementById('hud-combo-chain').textContent = `곤세 축적: ${PLAYER.focus}/3 · ${PROGRESSION.equipped.weapon ? CONFIG.ITEMS[PROGRESSION.equipped.weapon].name : '맨주먹'}`;
+
+        const aliveCount = ENEMY.list.filter(e => e.hp > 0).length;
+        document.getElementById('hud-wave-left').textContent = GAME.jadeEmperorPhase
+            ? '옥황상제 결전 진행 중!'
+            : WAVE.phase === 'BOSS'
+                ? `${WAVE.round}단계 보스 결전!`
+                : `남은 요괴: ${aliveCount + WAVE.mobsRemainingToSpawn}체`;
+
+        const activeBoss = ENEMY.list.find(e => e.isBoss && e.hp > 0);
+        const bossHud = document.getElementById('boss-hud');
+        if (activeBoss) {
+            bossHud.classList.remove('hidden');
+            document.getElementById('boss-title').textContent = activeBoss.title || '보스';
+            document.getElementById('boss-name').textContent = activeBoss.name;
+            document.getElementById('boss-hp-text').textContent = `${activeBoss.hp} / ${activeBoss.maxHp}`;
+            document.getElementById('boss-hp-bar').style.width = `${Math.max(0, (activeBoss.hp / activeBoss.maxHp) * 100)}%`;
+        } else {
+            bossHud.classList.add('hidden');
+        }
+
+        const unlockLevels = { Q: 2, W: 3, E: 5, R: 7 };
+        const baseLabels = { Q: '정지술', W: '동기화신', E: '분신술', R: '법천상지' };
+        for (const k of ['Q', 'W', 'E', 'R']) {
+            const labelEl = document.getElementById(`skill-name-${k}`);
+            const unlocked = PROGRESSION.level >= unlockLevels[k];
+            if (labelEl) {
+                labelEl.textContent = unlocked ? baseLabels[k] : `${baseLabels[k]}(LV${unlockLevels[k]})`;
+            }
+            const cdEl = document.getElementById(`skill-cd-${k}`);
+            const cd = PLAYER.cooldowns[k] || 0;
+            if (!unlocked) {
+                cdEl.classList.remove('hidden');
+                cdEl.textContent = `LV.${unlockLevels[k]}`;
+            } else if (cd > 0) {
+                cdEl.classList.remove('hidden');
+                cdEl.textContent = cd.toFixed(1);
+            } else {
+                cdEl.classList.add('hidden');
+            }
+        }
+
+        for (let s = 1; s <= 6; s++) {
+            const cntEl = document.getElementById(`potion-cnt-${s}`);
+            if (cntEl) cntEl.textContent = PROGRESSION.potions[s] || 0;
+        }
+    }
+};
+
+const GAME = {
+    state: 'TITLE',
+    previousState: 'PLAYING',
+    jadeEmperorPhase: false,
+    jadeEmperorDefeated: false,
+    canvas: null,
+    ctx: null,
+    width: window.innerWidth,
+    height: window.innerHeight,
+    groundY: Math.round(window.innerHeight * 0.76),
+    lastTime: 0,
+
+    startJadeEmperorDuel() {
+        this.jadeEmperorPhase = true;
+        ENEMY.clearAll();
+        ENEMY.spawn({
+            name: '옥황상제',
+            title: '천공의 지배자 · 최종 결전',
+            color: '#f59e0b',
+            bossWeapon: 'weapon_sovereign_rod',
+            bossArmor: 'armor_celestial_gold',
+            hp: 2600,
+            maxHp: 2600,
+            atk: 88,
+            speed: 195,
+            exp: 900,
+            gold: 500
+        }, PLAYER.x + 480, true);
+        STORY.playCutscene('jade_emperor_intro');
+    },
+
+    onJadeEmperorDefeated() {
+        if (this.jadeEmperorDefeated) return;
+        this.jadeEmperorDefeated = true;
+        this.jadeEmperorPhase = false;
+        PROGRESSION.addItem('relic_heart_jade');
+        STORY.playCutscene('final_woman');
+    },
+
+    init() {
+        this.canvas = document.getElementById('game-canvas');
+        this.ctx = this.canvas.getContext('2d');
+        this.resize();
+        window.addEventListener('resize', () => this.resize());
+
+        EFFECTS.init();
+        INPUT.init(this.canvas);
+
+        document.getElementById('btn-start-game').addEventListener('click', () => {
+            SOUND.init();
+            const titleEl = document.getElementById('title-screen');
+            titleEl.style.opacity = '0';
+            setTimeout(() => {
+                titleEl.classList.add('hidden');
+                STORY.playCutscene('opening');
+            }, 550);
+        });
+
+        document.getElementById('btn-cutscene-next').addEventListener('click', () => STORY.nextLine());
+        document.getElementById('btn-open-stats').addEventListener('click', () => UI.toggleModal('modal-stats'));
+        document.getElementById('btn-open-inv').addEventListener('click', () => UI.toggleModal('modal-inventory'));
+        document.getElementById('btn-open-shop').addEventListener('click', () => UI.openShop());
+
+        this.lastTime = performance.now();
+        requestAnimationFrame((t) => this.loop(t));
+    },
+
+    resize() {
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        this.width = window.innerWidth;
+        this.height = window.innerHeight;
+        this.groundY = Math.round(this.height * 0.76);
+        this.canvas.width = Math.floor(this.width * dpr);
+        this.canvas.height = Math.floor(this.height * dpr);
+        this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    },
+
+    togglePause() {
+        if (this.state === 'TITLE' || this.state === 'ENDED') return;
+        const modal = document.getElementById('modal-pause');
+        if (this.state === 'PAUSED') {
+            modal.classList.add('hidden');
+            modal.classList.remove('flex');
+            this.state = this.previousState || 'PLAYING';
+        } else {
+            this.previousState = this.state;
+            this.state = 'PAUSED';
+            document.getElementById('pause-title').textContent = '일시 정지';
+            document.getElementById('pause-desc').textContent = '천공의 바람이 잠시 멎었습니다.';
+            document.getElementById('btn-resume').classList.remove('hidden');
+            modal.classList.remove('hidden');
+            modal.classList.add('flex');
+        }
+    },
+
+    onPlayerDefeat() {
+        this.state = 'ENDED';
+        const modal = document.getElementById('modal-pause');
+        document.getElementById('pause-title').textContent = '기혈 소진 · 패배';
+        document.getElementById('pause-desc').textContent = `제 ${WAVE.round} 라운드에서 쓰러졌습니다. 다시 일어서십시오.`;
+        document.getElementById('btn-resume').classList.add('hidden');
+        modal.classList.remove('hidden');
+        modal.classList.add('flex');
+    },
+
+    onVictory() {
+        this.state = 'ENDED';
+        const modal = document.getElementById('modal-pause');
+        document.getElementById('pause-title').textContent = '천공의 끝 · 여인과의 재회';
+        document.getElementById('pause-desc').textContent = '10단계의 시련과 옥황상제를 넘어 잊혀진 여인과 다시 마주했습니다. 진정한 여정이 완성되었습니다!';
+        document.getElementById('btn-resume').classList.add('hidden');
+        modal.classList.remove('hidden');
+        modal.classList.add('flex');
+    },
+
+    update(dt) {
+        if (this.state === 'PAUSED' || this.state === 'ENDED') return;
+        if (this.state === 'PLAYING') {
+            PROGRESSION.updateBuffs(dt);
+            PLAYER.update(dt);
+            COMBAT.update(dt);
+            ENEMY.update(dt);
+            if (this.jadeEmperorPhase && !ENEMY.list.some(e => e.isBoss && e.hp > 0) && ENEMY.list.length === 0) {
+                this.onJadeEmperorDefeated();
+                return;
+            }
+            if (!this.jadeEmperorPhase) {
+                WAVE.update(dt);
+            }
+            MAP.update();
+            UI.updateHud();
+        }
+        CAMERA.update(dt, this.width);
+        EFFECTS.update(dt, this.groundY);
+    },
+
+    draw() {
+        if (!this.ctx) return;
+        this.ctx.clearRect(0, 0, this.width, this.height);
+        MAP.draw(this.ctx, this.width, this.height, this.groundY);
+        ENEMY.draw(this.ctx, this.groundY);
+        PLAYER.draw(this.ctx, this.groundY);
+    },
+
+    loop(now) {
+        const dt = Math.min(0.05, Math.max(0.001, (now - this.lastTime) / 1000));
+        this.lastTime = now;
+        this.update(dt);
+        this.draw();
+        requestAnimationFrame((t) => this.loop(t));
+    }
+};
+
+window.addEventListener('DOMContentLoaded', () => GAME.init());
+</script>
+</body>
+</html>
