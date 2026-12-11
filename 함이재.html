@@ -1,0 +1,1591 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <title>미드나잇 아웃로 2.5D - 대한민국 도심 추격전</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800;900&family=Noto+Sans+KR:wght@400;700;900&display=swap" rel="stylesheet" />
+    <style>
+        * {
+            box-sizing: border-box;
+            user-select: none;
+            -webkit-user-select: none;
+            touch-action: manipulation;
+        }
+        html, body {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background-color: #090d1a;
+            font-family: 'Noto Sans KR', 'Inter', sans-serif;
+        }
+        canvas#gameCanvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+        }
+        .glass-panel {
+            background: rgba(11, 17, 34, 0.86);
+            backdrop-filter: blur(14px);
+            -webkit-backdrop-filter: blur(14px);
+            border: 1px solid rgba(148, 163, 184, 0.24);
+        }
+        .hud-pill {
+            background: rgba(10, 16, 30, 0.78);
+            backdrop-filter: blur(10px);
+            -webkit-backdrop-filter: blur(10px);
+            border: 1px solid rgba(148, 163, 184, 0.22);
+        }
+        .neon-text-amber {
+            text-shadow: 0 0 18px rgba(251, 191, 36, 0.5);
+        }
+        .neon-text-cyan {
+            text-shadow: 0 0 18px rgba(56, 189, 248, 0.55);
+        }
+        @keyframes pulseSiren {
+            0%, 100% { box-shadow: inset 0 0 42px rgba(239, 68, 68, 0.52); }
+            50% { box-shadow: inset 0 0 42px rgba(59, 130, 246, 0.52); }
+        }
+        .siren-danger {
+            animation: pulseSiren 0.6s infinite;
+        }
+        @keyframes shoutPop {
+            0% { transform: scale(0.88); opacity: 0.7; }
+            50% { transform: scale(1.06); opacity: 1; }
+            100% { transform: scale(0.95); opacity: 0.9; }
+        }
+        .police-shout-anim {
+            animation: shoutPop 0.45s infinite;
+        }
+    </style>
+</head>
+<body class="text-slate-100 antialiased">
+
+    <!-- 전체 화면 2.5D 도로 캔버스 -->
+    <canvas id="gameCanvas"></canvas>
+
+    <!-- 경찰 접근 경고 테두리 오버레이 -->
+    <div id="dangerOverlay" class="pointer-events-none fixed inset-0 z-10 hidden siren-danger"></div>
+
+    <!-- 인게임 HUD -->
+    <div id="hud" class="pointer-events-none fixed inset-0 z-20 hidden flex-col justify-between p-3 sm:p-5">
+        <!-- 상단 HUD 바 -->
+        <div class="flex items-start justify-between gap-2">
+            <!-- 좌측: 제한시간 & 미니맵 -->
+            <div class="flex flex-col gap-2">
+                <div class="hud-pill rounded-2xl px-3.5 py-2 sm:px-4 sm:py-2.5 flex items-center gap-3 shadow-lg">
+                    <div>
+                        <div class="text-[10px] sm:text-xs font-bold tracking-wider text-slate-400">남은 도주 시간</div>
+                        <div id="hudTimer" class="text-xl sm:text-3xl font-black tracking-tight text-amber-300 tabular-nums">01:30.0</div>
+                    </div>
+                    <div class="h-8 w-px bg-slate-700/80"></div>
+                    <div>
+                        <div class="text-[10px] sm:text-xs font-bold tracking-wider text-slate-400">도주 거리 / 목표</div>
+                        <div id="hudDistance" class="text-sm sm:text-lg font-extrabold text-sky-300 tabular-nums">0 / 12000m</div>
+                    </div>
+                </div>
+
+                <!-- 실시간 도주 경로 미니맵 -->
+                <div class="hud-pill rounded-2xl p-2.5 shadow-lg w-36 sm:w-44">
+                    <div class="flex items-center justify-between text-[10px] font-extrabold text-slate-300 mb-1 px-0.5">
+                        <span>도주 경로 지도</span>
+                        <span id="hudProgressPct" class="text-sky-300 tabular-nums">0%</span>
+                    </div>
+                    <canvas id="minimapCanvas" class="w-full h-28 sm:h-32 rounded-xl bg-slate-950/90 border border-slate-700/70 block"></canvas>
+                    <div class="mt-1.5 flex items-center justify-between text-[9px] font-bold text-slate-400 px-0.5">
+                        <span class="flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-emerald-400 inline-block"></span>도주자</span>
+                        <span class="flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-amber-400 inline-block"></span>검문소</span>
+                        <span class="flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-rose-500 inline-block"></span>경찰</span>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 중앙 상단: 코스 / 선택 캐릭터 / 경찰 위협도 -->
+            <div class="flex flex-col items-center gap-2 max-w-[46vw] sm:max-w-xs w-full">
+                <div class="hud-pill rounded-2xl px-3.5 py-2 w-full text-center shadow-lg">
+                    <div class="flex items-center justify-center gap-1.5 text-[11px] sm:text-xs font-extrabold text-slate-200 truncate">
+                        <span id="hudCourseName">서울 강변북로 새벽 추격</span>
+                        <span class="text-slate-500">•</span>
+                        <span id="hudCharBadge" class="text-sky-300">카이</span>
+                    </div>
+                    <div class="mt-1.5 flex items-center justify-between text-[10px] font-bold text-slate-400">
+                        <span>경찰 추격 위협도</span>
+                        <span id="hudThreatLabel" class="text-emerald-300">5초 출발 유예 중</span>
+                    </div>
+                    <div class="mt-1 w-full h-2.5 rounded-full bg-slate-800 overflow-hidden border border-slate-700/70">
+                        <div id="hudThreatBar" class="h-full w-0 bg-gradient-to-r from-emerald-400 via-amber-400 to-rose-500 transition-all duration-100"></div>
+                    </div>
+                </div>
+
+                <!-- 중앙 알림 배너 -->
+                <div id="hudBanner" class="hidden rounded-xl px-3.5 py-1.5 bg-amber-500/95 text-slate-950 font-black text-xs sm:text-sm shadow-lg text-center">
+                    검문소 돌파! 시간 연장!
+                </div>
+                <div id="policeShoutBanner" class="hidden rounded-xl px-4 py-1.5 bg-rose-600/95 border border-rose-300 text-white font-black text-xs sm:text-base shadow-xl text-center police-shout-anim">
+                    🚨 경찰 무전: "거기서!!! 당장 차를 세워!!!"
+                </div>
+            </div>
+
+            <!-- 우측: 속도계 & 일시정지 버튼 -->
+            <div class="flex items-center gap-2">
+                <div class="hud-pill rounded-2xl px-3.5 py-2 sm:px-4 sm:py-2.5 text-right shadow-lg">
+                    <div class="text-[10px] sm:text-xs font-bold tracking-wider text-slate-400">현재 속도</div>
+                    <div class="flex items-baseline justify-end gap-1">
+                        <span id="hudSpeed" class="text-2xl sm:text-3xl font-black text-white tabular-nums">0</span>
+                        <span class="text-[10px] sm:text-xs font-extrabold text-sky-400">km/h</span>
+                    </div>
+                </div>
+                <button id="pauseBtn" type="button" class="pointer-events-auto hud-pill hover:bg-slate-800/90 active:scale-95 rounded-2xl p-3 sm:p-3.5 text-slate-200 transition shadow-lg cursor-pointer" title="일시정지">
+                    <svg class="w-5 h-5 sm:w-6 sm:h-6" fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M10 9v6m4-6v6m7-3a9 9 0 11-18 0 9 9 0 0118 0z" />
+                    </svg>
+                </button>
+            </div>
+        </div>
+
+        <!-- 하단 조작 안내 (데스크탑) -->
+        <div class="hidden md:flex justify-center">
+            <div class="hud-pill rounded-full px-5 py-1.5 text-xs font-semibold text-slate-300 flex items-center gap-4">
+                <span><strong class="text-amber-300">← / →</strong> 또는 <strong class="text-amber-300">A / D</strong> 좌우 조향</span>
+                <span class="text-slate-600">|</span>
+                <span><strong class="text-sky-300">↑ / W</strong> 가속</span>
+                <span class="text-slate-600">|</span>
+                <span><strong class="text-rose-300">↓ / S</strong> 감속 (정차 가능)</span>
+                <span class="text-slate-600">|</span>
+                <span class="text-rose-300 font-bold">양쪽 방호벽 충돌 시 즉시 검거!</span>
+            </div>
+        </div>
+    </div>
+
+    <!-- 모바일 / 터치 컨트롤러 -->
+    <div id="touchControls" class="fixed bottom-4 left-0 right-0 z-20 hidden md:hidden px-4 flex items-end justify-between pointer-events-none">
+        <div class="flex gap-3 pointer-events-auto">
+            <button id="btnLeft" type="button" class="w-16 h-16 rounded-2xl glass-panel active:bg-sky-500/40 flex items-center justify-center text-white shadow-xl">
+                <svg class="w-8 h-8" fill="none" stroke="currentColor" stroke-width="2.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15 19l-7-7 7-7" /></svg>
+            </button>
+            <button id="btnRight" type="button" class="w-16 h-16 rounded-2xl glass-panel active:bg-sky-500/40 flex items-center justify-center text-white shadow-xl">
+                <svg class="w-8 h-8" fill="none" stroke="currentColor" stroke-width="2.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7" /></svg>
+            </button>
+        </div>
+        <div class="flex gap-3 pointer-events-auto">
+            <button id="btnBrake" type="button" class="w-16 h-16 rounded-2xl bg-rose-950/85 border border-rose-500/40 active:bg-rose-600/60 flex flex-col items-center justify-center text-rose-200 font-black text-xs shadow-xl">
+                <span>감속</span>
+                <span class="text-[10px] opacity-75">브레이크</span>
+            </button>
+            <button id="btnGas" type="button" class="w-16 h-16 rounded-2xl bg-emerald-950/85 border border-emerald-400/40 active:bg-emerald-500/60 flex flex-col items-center justify-center text-emerald-200 font-black text-xs shadow-xl">
+                <span>가속</span>
+                <span class="text-[10px] opacity-75">액셀</span>
+            </button>
+        </div>
+    </div>
+
+    <!-- 범죄자 캐릭터 선택 전용 창 (맵 선택 전에 먼저 표시) -->
+    <div id="characterScreen" class="fixed inset-0 z-30 flex items-center justify-center p-3 sm:p-6 bg-slate-950/80 backdrop-blur-md overflow-y-auto">
+        <div class="glass-panel w-full max-w-2xl rounded-3xl p-5 sm:p-8 shadow-2xl my-auto">
+            <div class="border-b border-slate-700/70 pb-4">
+                <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-sky-500/15 border border-sky-400/35 text-sky-300 text-xs font-extrabold mb-2">
+                    STEP 1 • 도주 범죄자 캐릭터 선택
+                </div>
+                <h1 class="text-2xl sm:text-3xl font-black tracking-tight text-white neon-text-amber">
+                    누구로 도주할까요?
+                </h1>
+                <p class="text-xs sm:text-sm text-slate-300 mt-1">
+                    먼저 캐릭터를 선택한 뒤 다음 화면에서 대한민국 도심 도주 맵을 골라주세요.
+                </p>
+            </div>
+
+            <div class="mt-5 grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <button id="charKaiBtn" type="button" data-char="kai" class="char-select-btn text-left rounded-2xl p-4 border-2 border-sky-400 bg-sky-500/15 transition cursor-pointer flex flex-col justify-between gap-3">
+                    <div class="flex items-center gap-3.5">
+                        <div class="w-14 h-14 rounded-2xl bg-sky-500/25 border border-sky-400/40 flex items-center justify-center text-3xl shrink-0">🕶️</div>
+                        <div>
+                            <div class="font-black text-lg text-white">카이 (남자 캐릭터)</div>
+                            <span class="inline-block mt-1 text-[11px] font-extrabold px-2.5 py-0.5 rounded-full bg-sky-400/20 text-sky-300">안정적 직진 &amp; 방어</span>
+                        </div>
+                    </div>
+                    <p class="text-xs text-slate-300 leading-relaxed">
+                        도심 간선도로 주행에 익숙한 베테랑 드라이버입니다. 경찰 추격 압박을 조금 더 버텨냅니다.
+                    </p>
+                </button>
+
+                <button id="charRavenBtn" type="button" data-char="raven" class="char-select-btn text-left rounded-2xl p-4 border-2 border-slate-700/80 bg-slate-900/60 hover:border-slate-500 transition cursor-pointer flex flex-col justify-between gap-3">
+                    <div class="flex items-center gap-3.5">
+                        <div class="w-14 h-14 rounded-2xl bg-rose-500/20 border border-rose-400/40 flex items-center justify-center text-3xl shrink-0">🎧</div>
+                        <div>
+                            <div class="font-black text-lg text-white">레이븐 (여자 캐릭터)</div>
+                            <span class="inline-block mt-1 text-[11px] font-extrabold px-2.5 py-0.5 rounded-full bg-rose-400/20 text-rose-300">민첩한 코너링</span>
+                        </div>
+                    </div>
+                    <p class="text-xs text-slate-300 leading-relaxed">
+                        연속 커브와 장애물 회피 구간에서 훨씬 날렵하게 좌우 방향을 전환합니다.
+                    </p>
+                </button>
+            </div>
+
+            <div class="mt-6 pt-4 border-t border-slate-700/70 flex flex-col sm:flex-row items-center justify-between gap-3">
+                <div class="text-xs text-slate-300">
+                    선택된 캐릭터: <span id="selectedCharPreview" class="font-black text-sky-300">카이 (남자 캐릭터)</span>
+                </div>
+                <button id="toMapSelectBtn" type="button" class="w-full sm:w-auto px-7 py-3 rounded-2xl bg-gradient-to-r from-sky-400 to-cyan-500 hover:brightness-110 active:scale-95 text-slate-950 font-black text-sm sm:text-base shadow-lg shadow-sky-500/25 transition cursor-pointer">
+                    맵 선택하러 가기 →
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- 맵 선택 화면 (캐릭터 선택 후 진입) -->
+    <div id="menuScreen" class="fixed inset-0 z-30 hidden items-center justify-center p-3 sm:p-6 bg-slate-950/75 backdrop-blur-md overflow-y-auto">
+        <div class="glass-panel w-full max-w-4xl rounded-3xl p-5 sm:p-8 shadow-2xl my-auto">
+            <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-slate-700/70 pb-5">
+                <div>
+                    <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-amber-500/15 border border-amber-400/35 text-amber-300 text-xs font-extrabold mb-2">
+                        <span class="w-2 h-2 rounded-full bg-amber-400 animate-ping"></span>
+                        STEP 2 • 대한민국 도심 도주 맵 선택 • 1인칭 운전석 시점
+                    </div>
+                    <h2 class="text-2xl sm:text-4xl font-black tracking-tight text-white neon-text-amber">
+                        미드나잇 아웃로 <span class="text-sky-400 neon-text-cyan">2.5D</span>
+                    </h2>
+                    <p class="text-xs sm:text-sm text-slate-300 mt-1">
+                        선택한 도주자: <span id="mapScreenCharName" class="text-emerald-300 font-black">카이 (남자 캐릭터)</span> • 1분 30초 동안 <span class="text-sky-300 font-bold">12,000m</span>를 돌파해 도주하세요!
+                    </p>
+                </div>
+                <div class="flex items-center gap-2 shrink-0">
+                    <button id="backToCharBtn" type="button" class="hud-pill hover:bg-slate-800 rounded-2xl px-3.5 py-2.5 text-xs font-black text-slate-200 border border-slate-600/60 transition cursor-pointer">
+                        ← 캐릭터 변경
+                    </button>
+                    <div class="hud-pill rounded-2xl px-4 py-2.5 text-left sm:text-right">
+                        <div class="text-[11px] font-bold text-slate-400">최고 도주 기록</div>
+                        <div id="bestTimeDisplay" class="text-lg sm:text-xl font-black text-emerald-300 tabular-nums">기록 없음</div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 도심 코스 선택 -->
+            <div class="mt-5">
+                <div class="text-xs font-extrabold tracking-wider text-slate-400 mb-2.5">도주할 대한민국 도심 맵 선택 (총 12,000m)</div>
+                <div id="courseGrid" class="grid grid-cols-1 sm:grid-cols-2 gap-3"></div>
+            </div>
+
+            <!-- 조작법 안내 & 출발 버튼 -->
+            <div class="mt-6 pt-4 border-t border-slate-700/70 flex flex-col sm:flex-row items-center justify-between gap-4">
+                <div class="flex flex-wrap items-center justify-center sm:justify-start gap-2 text-xs text-slate-300">
+                    <span class="px-2.5 py-1 rounded-lg bg-slate-800 border border-slate-700 font-bold">← / → 또는 A / D : 좌우 조향</span>
+                    <span class="px-2.5 py-1 rounded-lg bg-slate-800 border border-slate-700 font-bold">↑ / W : 가속</span>
+                    <span class="px-2.5 py-1 rounded-lg bg-slate-800 border border-slate-700 font-bold">↓ / S : 감속</span>
+                </div>
+                <button id="startBtn" type="button" class="w-full sm:w-auto px-8 py-3.5 rounded-2xl bg-gradient-to-r from-amber-500 via-orange-500 to-red-500 hover:brightness-110 active:scale-95 text-slate-950 font-black text-base sm:text-lg shadow-lg shadow-orange-500/30 transition cursor-pointer">
+                    도주 출발하기
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- 일시정지 모달 -->
+    <div id="pauseScreen" class="fixed inset-0 z-30 hidden items-center justify-center p-4 bg-slate-950/75 backdrop-blur-md">
+        <div class="glass-panel w-full max-w-md rounded-3xl p-6 text-center shadow-2xl">
+            <h2 class="text-2xl font-black text-white">도주 일시정지</h2>
+            <p class="text-sm text-slate-300 mt-1">경찰 추격이 잠시 멈췄습니다.</p>
+            <div class="mt-6 flex flex-col gap-3">
+                <button id="resumeBtn" type="button" class="w-full py-3 rounded-2xl bg-sky-500 hover:bg-sky-400 text-slate-950 font-black transition cursor-pointer">도주 계속하기</button>
+                <button id="restartFromPauseBtn" type="button" class="w-full py-3 rounded-2xl bg-slate-800 hover:bg-slate-700 text-white font-bold transition cursor-pointer">처음부터 다시 시작</button>
+                <button id="menuFromPauseBtn" type="button" class="w-full py-3 rounded-2xl bg-slate-900 hover:bg-slate-800 text-slate-300 font-bold border border-slate-700 transition cursor-pointer">맵 선택 화면으로</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- 결과 모달 (검거 / 시간초과 / 도주 성공) -->
+    <div id="resultScreen" class="fixed inset-0 z-30 hidden items-center justify-center p-4 bg-slate-950/80 backdrop-blur-md">
+        <div class="glass-panel w-full max-w-lg rounded-3xl p-6 sm:p-8 text-center shadow-2xl">
+            <div id="resultBadge" class="inline-block px-3.5 py-1 rounded-full text-xs font-black tracking-wider bg-rose-500/20 text-rose-300 border border-rose-400/40 mb-3">
+                추격 종료
+            </div>
+            <h2 id="resultTitle" class="text-2xl sm:text-3xl font-black text-white">경찰에 검거되었습니다!</h2>
+            <p id="resultReason" class="text-xs sm:text-sm text-slate-300 mt-2">외곽 방호벽과 충돌했습니다.</p>
+
+            <div class="mt-5 grid grid-cols-3 gap-2.5 text-center">
+                <div class="rounded-2xl bg-slate-900/80 border border-slate-700/70 p-3">
+                    <div class="text-[11px] text-slate-400 font-bold">도주 거리</div>
+                    <div id="resDist" class="text-base sm:text-lg font-black text-sky-300 mt-0.5 tabular-nums">0m</div>
+                </div>
+                <div class="rounded-2xl bg-slate-900/80 border border-slate-700/70 p-3">
+                    <div class="text-[11px] text-slate-400 font-bold">생존 시간</div>
+                    <div id="resTime" class="text-base sm:text-lg font-black text-amber-300 mt-0.5 tabular-nums">0.0초</div>
+                </div>
+                <div class="rounded-2xl bg-slate-900/80 border border-slate-700/70 p-3">
+                    <div class="text-[11px] text-slate-400 font-bold">도주 캐릭터</div>
+                    <div id="resChar" class="text-base sm:text-lg font-black text-emerald-300 mt-0.5">카이</div>
+                </div>
+            </div>
+
+            <div class="mt-6 flex flex-col sm:flex-row gap-3">
+                <button id="retryBtn" type="button" class="flex-1 py-3.5 rounded-2xl bg-gradient-to-r from-amber-400 to-orange-500 hover:brightness-110 text-slate-950 font-black transition cursor-pointer">다시 도전하기</button>
+                <button id="backToMenuBtn" type="button" class="flex-1 py-3.5 rounded-2xl bg-slate-800 hover:bg-slate-700 text-white font-bold border border-slate-600/60 transition cursor-pointer">맵 선택으로</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        /**
+         * 1. CONFIG: 게임 전역 상수 및 물리 설정
+         */
+        const CONFIG = {
+            SEGMENT_LENGTH: 200,
+            RUMBLE_LENGTH: 3,
+            DRAW_DISTANCE: 240,
+            ROAD_HALF_WIDTH: 2500,
+            RAIL_LIMIT: 0.96,
+            CAMERA_HEIGHT: 920,
+            CAMERA_DEPTH: 0.86,
+            MAX_SPEED_KMH: 80,
+            MAX_SPEED_UNITS: 14500,
+            ACCEL_RATE: 8200,
+            BRAKE_RATE: 14500,
+            COAST_DECEL: 2400,
+            TURN_SPEED: 2.35,
+            CENTRIFUGAL_FORCE: 0.34,
+            INITIAL_TIME: 90.0, // 1분 30초
+            GRACE_PERIOD: 5.0,  // 출발 후 5초 뒤 경찰 추격 시작
+            TARGET_METERS: 12000
+        };
+
+        /**
+         * 2. INPUT: 키보드 및 모바일 터치 입력 관리자
+         */
+        const INPUT = {
+            left: false,
+            right: false,
+            up: false,
+            down: false,
+
+            init() {
+                const setKey = (e, isDown) => {
+                    const code = e.code;
+                    const key = e.key;
+                    if (code === 'ArrowLeft' || code === 'KeyA' || key === 'ArrowLeft' || key === 'a' || key === 'A') {
+                        this.left = isDown;
+                    }
+                    if (code === 'ArrowRight' || code === 'KeyD' || key === 'ArrowRight' || key === 'd' || key === 'D') {
+                        this.right = isDown;
+                    }
+                    if (code === 'ArrowUp' || code === 'KeyW' || key === 'ArrowUp' || key === 'w' || key === 'W') {
+                        this.up = isDown;
+                    }
+                    if (code === 'ArrowDown' || code === 'KeyS' || key === 'ArrowDown' || key === 's' || key === 'S') {
+                        this.down = isDown;
+                    }
+                    if (isDown && (code === 'Escape' || code === 'KeyP') && GAME_STATE.phase === 'playing') {
+                        GAME_STATE.pauseGame();
+                    }
+                };
+
+                window.addEventListener('keydown', (e) => {
+                    if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Space'].includes(e.code)) {
+                        e.preventDefault();
+                    }
+                    setKey(e, true);
+                });
+                window.addEventListener('keyup', (e) => setKey(e, false));
+                window.addEventListener('blur', () => {
+                    this.left = this.right = this.up = this.down = false;
+                });
+
+                const bindTouch = (id, prop) => {
+                    const el = document.getElementById(id);
+                    if (!el) return;
+                    const onStart = (e) => { e.preventDefault(); this[prop] = true; };
+                    const onEnd = (e) => { e.preventDefault(); this[prop] = false; };
+                    el.addEventListener('touchstart', onStart, { passive: false });
+                    el.addEventListener('touchend', onEnd, { passive: false });
+                    el.addEventListener('touchcancel', onEnd, { passive: false });
+                    el.addEventListener('mousedown', onStart);
+                    el.addEventListener('mouseup', onEnd);
+                    el.addEventListener('mouseleave', onEnd);
+                };
+
+                bindTouch('btnLeft', 'left');
+                bindTouch('btnRight', 'right');
+                bindTouch('btnGas', 'up');
+                bindTouch('btnBrake', 'down');
+            }
+        };
+
+        /**
+         * 3. PLAYER: 도주 차량 및 범죄자 캐릭터 상태
+         */
+        const PLAYER = {
+            characterId: 'kai',
+            characters: {
+                kai: {
+                    id: 'kai',
+                    shortName: '카이',
+                    name: '카이 (남자 캐릭터)',
+                    steerBonus: 1.0,
+                    threatResist: 0.86
+                },
+                raven: {
+                    id: 'raven',
+                    shortName: '레이븐',
+                    name: '레이븐 (여자 캐릭터)',
+                    steerBonus: 1.24,
+                    threatResist: 1.0
+                }
+            },
+            x: 0,           // -1 ~ +1 도로 횡단 좌표
+            z: 0,           // 코스 누적 주행 거리(유닛)
+            speed: 0,       // 내부 속도 유닛
+            steerAngle: 0,  // 핸들 회전 시각화용 (-1 ~ 1)
+            hitCooldown: 0,
+
+            getCharacter() {
+                return this.characters[this.characterId] || this.characters.kai;
+            },
+
+            reset() {
+                this.x = 0;
+                this.z = 0;
+                this.speed = 0;
+                this.steerAngle = 0;
+                this.hitCooldown = 0;
+            },
+
+            getKmh() {
+                return Math.min(CONFIG.MAX_SPEED_KMH, Math.round((this.speed / CONFIG.MAX_SPEED_UNITS) * CONFIG.MAX_SPEED_KMH));
+            },
+
+            getMeters(course) {
+                const totalUnits = course.segments.length * CONFIG.SEGMENT_LENGTH;
+                if (totalUnits <= 0) return 0;
+                return Math.min(CONFIG.TARGET_METERS, Math.floor((this.z / totalUnits) * CONFIG.TARGET_METERS));
+            },
+
+            update(dt, course) {
+                const charInfo = this.getCharacter();
+                if (this.hitCooldown > 0) this.hitCooldown = Math.max(0, this.hitCooldown - dt);
+
+                // 가속 / 감속 (최대 80 km/h, 최소 0 km/h)
+                if (INPUT.up) {
+                    this.speed += CONFIG.ACCEL_RATE * dt;
+                } else if (INPUT.down) {
+                    this.speed -= CONFIG.BRAKE_RATE * dt;
+                } else {
+                    this.speed -= CONFIG.COAST_DECEL * dt;
+                }
+                this.speed = Math.max(0, Math.min(CONFIG.MAX_SPEED_UNITS, this.speed));
+
+                const speedRatio = this.speed / CONFIG.MAX_SPEED_UNITS;
+                this.z += this.speed * dt;
+
+                // 좌우 조향 처리
+                const steerInput = (INPUT.right ? 1 : 0) - (INPUT.left ? 1 : 0);
+                this.steerAngle += (steerInput - this.steerAngle) * Math.min(1, dt * 14);
+
+                const effectiveSpeedFactor = Math.max(0.28, speedRatio);
+                this.x += steerInput * CONFIG.TURN_SPEED * charInfo.steerBonus * effectiveSpeedFactor * dt;
+
+                // 현재 세그먼트 커브에 의한 원심력 (미끄러짐을 억제해 안정적으로 조향 가능)
+                const seg = MAP.findSegment(course, this.z);
+                if (seg && speedRatio > 0.05) {
+                    this.x -= seg.curve * CONFIG.CENTRIFUGAL_FORCE * (speedRatio * speedRatio) * dt;
+                }
+
+                // 외곽 방호벽 충돌 검사
+                if (Math.abs(this.x) >= CONFIG.RAIL_LIMIT) {
+                    GAME_STATE.triggerBusted('외곽 방호벽과 정면 충돌하여 차량이 파손되었습니다!');
+                    return;
+                }
+
+                // 도로 장애물(경찰 차단 콘/바리케이드) 충돌 검사
+                if (seg && seg.obstacle && this.hitCooldown <= 0) {
+                    const distX = Math.abs(this.x - seg.obstacle.x);
+                    if (distX < 0.22 && speedRatio > 0.1) {
+                        this.hitCooldown = 1.4;
+                        this.speed *= 0.78;
+                        POLICE.threat = Math.min(100, POLICE.threat + 4);
+                        CAMERA.shake = 10;
+                        UI.showBanner('⚠️ 경찰 차단 바리케이드 충돌! 감속 주의!', 'danger');
+                    }
+                }
+            }
+        };
+
+        /**
+         * 4. CAMERA: 1인칭 운전석 원근 투영 및 흔들림 제어
+         */
+        const CAMERA = {
+            shake: 0,
+
+            update(dt) {
+                if (this.shake > 0) {
+                    this.shake = Math.max(0, this.shake - dt * 28);
+                }
+            },
+
+            project(p, cameraX, cameraY, cameraZ, cameraDepth, width, height, roadWidth) {
+                p.camera.x = (p.world.x || 0) - cameraX;
+                p.camera.y = (p.world.y || 0) - cameraY;
+                p.camera.z = (p.world.z || 0) - cameraZ;
+                const z = Math.max(1, p.camera.z);
+                p.screen.scale = cameraDepth / z;
+                p.screen.x = Math.round((width / 2) + (p.screen.scale * p.camera.x * width / 2));
+                p.screen.y = Math.round((height / 2) - (p.screen.scale * p.camera.y * height / 2));
+                p.screen.w = Math.round((p.screen.scale * roadWidth * width / 2));
+            }
+        };
+
+        /**
+         * 5. MAP: 대한민국 도심 4개 코스 생성 및 경로 관리
+         */
+        const MAP = {
+            selectedId: 'gangbyeon',
+            courses: {
+                gangbyeon: {
+                    id: 'gangbyeon',
+                    name: '서울 강변북로 새벽 추격',
+                    difficulty: '보통',
+                    badgeColor: 'text-sky-300 bg-sky-500/15 border-sky-400/30',
+                    desc: '한강 야경과 여명 사이를 가로지르는 고속 간선도로. 완만한 연속 커브가 이어집니다.',
+                    skyTop: '#070b19',
+                    skyMid: '#172554',
+                    skyHorizon: '#d97706',
+                    groundDark: '#0b1324',
+                    groundLight: '#111c33',
+                    roadDark: '#1e2433',
+                    roadLight: '#262d3f',
+                    buildingPalette: ['#1e293b', '#172554', '#312e81', '#0f172a'],
+                    neonColors: ['#38bdf8', '#fbbf24', '#fb7185', '#34d399'],
+                    totalSegments: 2200,
+                    checkpointsCount: 4,
+                    segments: [],
+                    minimapPoints: []
+                },
+                busan: {
+                    id: 'busan',
+                    name: '부산 광안대교 새벽 돌파',
+                    difficulty: '어려움',
+                    badgeColor: 'text-amber-300 bg-amber-500/15 border-amber-400/30',
+                    desc: '바다 위 해상 교량과 급커브 램프 구간. 횡풍과 연속 코너를 정밀하게 제어해야 합니다.',
+                    skyTop: '#060c1f',
+                    skyMid: '#164e63',
+                    skyHorizon: '#f59e0b',
+                    groundDark: '#081a2b',
+                    groundLight: '#0c243b',
+                    roadDark: '#1b2638',
+                    roadLight: '#233046',
+                    buildingPalette: ['#0f172a', '#164e63', '#1e3a8a', '#1e293b'],
+                    neonColors: ['#22d3ee', '#facc15', '#f472b6', '#60a5fa'],
+                    totalSegments: 2200,
+                    checkpointsCount: 4,
+                    segments: [],
+                    minimapPoints: []
+                },
+                incheon: {
+                    id: 'incheon',
+                    name: '인천 송도 국제업무지구',
+                    difficulty: '매우 어려움',
+                    badgeColor: 'text-rose-300 bg-rose-500/15 border-rose-400/30',
+                    desc: '초고층 빌딩 숲 사이의 직각성 S자 코너와 잦은 경찰 바리케이드가 배치된 고난도 코스입니다.',
+                    skyTop: '#090919',
+                    skyMid: '#311042',
+                    skyHorizon: '#ea580c',
+                    groundDark: '#101223',
+                    groundLight: '#171a30',
+                    roadDark: '#1f2336',
+                    roadLight: '#282d44',
+                    buildingPalette: ['#1e1b4b', '#311042', '#0f172a', '#1e293b'],
+                    neonColors: ['#c084fc', '#38bdf8', '#fb923c', '#4ade80'],
+                    totalSegments: 2200,
+                    checkpointsCount: 4,
+                    segments: [],
+                    minimapPoints: []
+                },
+                daegu: {
+                    id: 'daegu',
+                    name: '대구 신천대로 여명 질주',
+                    difficulty: '보통+',
+                    badgeColor: 'text-emerald-300 bg-emerald-500/15 border-emerald-400/30',
+                    desc: '도심 하천변을 따라 길게 뻗은 고속화 도로. 최고 속도를 유지하며 검문소를 돌파하세요.',
+                    skyTop: '#080e1a',
+                    skyMid: '#1e3a5f',
+                    skyHorizon: '#e11d48',
+                    groundDark: '#0d1722',
+                    groundLight: '#13202e',
+                    roadDark: '#1d2432',
+                    roadLight: '#252e40',
+                    buildingPalette: ['#1e293b', '#0f172a', '#1e3a5f', '#27272a'],
+                    neonColors: ['#34d399', '#fbbf24', '#38bdf8', '#f87171'],
+                    totalSegments: 2200,
+                    checkpointsCount: 4,
+                    segments: [],
+                    minimapPoints: []
+                }
+            },
+
+            buildAllCourses() {
+                Object.values(this.courses).forEach((course, cIdx) => {
+                    const segs = [];
+                    const total = course.totalSegments;
+                    const cpInterval = Math.floor(total / (course.checkpointsCount + 1));
+
+                    for (let i = 0; i < total; i++) {
+                        let curve = 0;
+                        const t = i / 55;
+
+                        if (course.id === 'gangbyeon') {
+                            if (i > 60 && i < total - 80) {
+                                curve = Math.sin(t * 0.7) * 1.45 + Math.cos(t * 0.31) * 0.85;
+                            }
+                        } else if (course.id === 'busan') {
+                            if (i > 50 && i < total - 80) {
+                                curve = Math.sin(t * 0.95) * 1.95 + Math.sin(t * 0.42) * 1.1;
+                            }
+                        } else if (course.id === 'incheon') {
+                            if (i > 50 && i < total - 80) {
+                                curve = Math.sin(t * 1.18) * 2.25 * Math.cos(t * 0.35);
+                            }
+                        } else {
+                            if (i > 55 && i < total - 80) {
+                                curve = Math.cos(t * 0.82) * 1.7 + Math.sin(t * 0.28) * 0.9;
+                            }
+                        }
+
+                        // 체크포인트 여부
+                        const isCheckpoint = (i > 120 && i < total - 120 && i % cpInterval === 0);
+
+                        // 도로 장애물 배치 (초반 220 세그먼트는 안전 구간)
+                        let obstacle = null;
+                        const obsStep = course.id === 'incheon' ? 85 : 115;
+                        if (i > 220 && i < total - 140 && !isCheckpoint && i % obsStep === 0) {
+                            const laneChoices = [-0.52, 0, 0.52];
+                            const laneX = laneChoices[(i + cIdx) % laneChoices.length];
+                            obstacle = { x: laneX };
+                        }
+
+                        // 도로변 건물 및 한국형 도로 표지판 배치
+                        const buildings = [];
+                        if (i % 7 === 0) {
+                            const hL = 2200 + ((i * 37 + cIdx * 91) % 3400);
+                            const hR = 2400 + ((i * 53 + cIdx * 47) % 3600);
+                            const colL = course.buildingPalette[(i + cIdx) % course.buildingPalette.length];
+                            const colR = course.buildingPalette[(i + cIdx + 1) % course.buildingPalette.length];
+                            const neonL = course.neonColors[(i * 3 + cIdx) % course.neonColors.length];
+                            const neonR = course.neonColors[(i * 5 + cIdx) % course.neonColors.length];
+                            buildings.push({ side: -1, height: hL, color: colL, neon: neonL });
+                            buildings.push({ side: 1, height: hR, color: colR, neon: neonR });
+                        }
+
+                        const sign = (i > 40 && i % 160 === 0)
+                            ? (i % 320 === 0 ? '강변북로 • 성수대교 방면' : '과속단속 구간 • 전방 주의')
+                            : null;
+
+                        segs.push({
+                            index: i,
+                            p1: { world: { x: 0, y: 0, z: i * CONFIG.SEGMENT_LENGTH }, camera: {}, screen: {} },
+                            p2: { world: { x: 0, y: 0, z: (i + 1) * CONFIG.SEGMENT_LENGTH }, camera: {}, screen: {} },
+                            curve,
+                            isCheckpoint,
+                            checkpointPassed: false,
+                            obstacle,
+                            buildings,
+                            sign,
+                            colorGroup: Math.floor(i / CONFIG.RUMBLE_LENGTH) % 2
+                        });
+                    }
+
+                    course.segments = segs;
+                    course.minimapPoints = this.buildMinimapPoints(segs);
+                });
+            },
+
+            buildMinimapPoints(segments) {
+                const pts = [];
+                let x = 0;
+                let y = 0;
+                let angle = 0;
+                for (let i = 0; i < segments.length; i += 8) {
+                    angle += segments[i].curve * 0.028;
+                    x += Math.sin(angle) * 2.2;
+                    y -= Math.cos(angle) * 2.2;
+                    pts.push({ x, y, segIndex: i, isCheckpoint: false });
+                }
+                // 체크포인트 위치 표시
+                segments.forEach((s) => {
+                    if (s.isCheckpoint) {
+                        const nearest = pts.reduce((best, cur) =>
+                            Math.abs(cur.segIndex - s.index) < Math.abs(best.segIndex - s.index) ? cur : best
+                        , pts[0]);
+                        if (nearest) nearest.isCheckpoint = true;
+                    }
+                });
+                return pts;
+            },
+
+            getSelectedCourse() {
+                return this.courses[this.selectedId] || this.courses.gangbyeon;
+            },
+
+            findSegment(course, z) {
+                const idx = Math.floor(z / CONFIG.SEGMENT_LENGTH);
+                if (idx < 0) return course.segments[0];
+                if (idx >= course.segments.length) return course.segments[course.segments.length - 1];
+                return course.segments[idx];
+            }
+        };
+
+        /**
+         * 6. CHECKPOINT: 검문소 돌파 및 완주 판정
+         */
+        const CHECKPOINT = {
+            update(course) {
+                const currentIdx = Math.floor(PLAYER.z / CONFIG.SEGMENT_LENGTH);
+                for (let i = Math.max(0, currentIdx - 2); i <= Math.min(course.segments.length - 1, currentIdx + 1); i++) {
+                    const seg = course.segments[i];
+                    if (seg && seg.isCheckpoint && !seg.checkpointPassed) {
+                        seg.checkpointPassed = true;
+                        GAME_STATE.timeLeft = Math.min(99.9, GAME_STATE.timeLeft + 8.0);
+                        POLICE.threat = Math.max(0, POLICE.threat - 18);
+                        UI.showBanner('🚩 검문소 돌파! 제한시간 +8초 & 경찰 따돌림!', 'success');
+                    }
+                }
+
+                // 12,000m 완주 판정
+                const totalUnits = course.segments.length * CONFIG.SEGMENT_LENGTH;
+                if (PLAYER.z >= totalUnits) {
+                    GAME_STATE.triggerEscaped();
+                }
+            }
+        };
+
+        /**
+         * 7. POLICE: 5초 유예 후 추격 및 거리/위협도 제어
+         */
+        const POLICE = {
+            threat: 0,      // 0 ~ 100 (100 도달 시 검거)
+            active: false,
+            shoutTimer: 0,
+
+            reset() {
+                this.threat = 0;
+                this.active = false;
+                this.shoutTimer = 0;
+            },
+
+            update(dt, elapsed) {
+                // 출발 후 5초 유예 기간 동안은 경찰이 추격하지 않음
+                if (elapsed < CONFIG.GRACE_PERIOD) {
+                    this.active = false;
+                    this.threat = 0;
+                    UI.setDangerOverlay(false);
+                    UI.setPoliceShout(false);
+                    return;
+                }
+
+                if (!this.active) {
+                    this.active = true;
+                    UI.showBanner('🚨 5초 경과! 경찰 순찰차가 후방에서 추격을 시작했습니다!', 'danger');
+                }
+
+                const speedKmh = PLAYER.getKmh();
+                const charResist = PLAYER.getCharacter().threatResist;
+
+                // 경찰과 나의 거리를 멀게 유지: 저속일 때만 아주 천천히 접근하고 주행 시 거리가 크게 벌어짐
+                if (speedKmh < 24) {
+                    const slowFactor = (26 - speedKmh) / 26;
+                    this.threat += (0.7 + slowFactor * 2.1) * charResist * dt;
+                } else {
+                    this.threat -= ((speedKmh - 24) * 0.65) * dt;
+                }
+
+                this.threat = Math.max(0, Math.min(100, this.threat));
+
+                // 위협도 75% 이상일 때 사이렌 및 "거기서!!!" 무전 경고
+                if (this.threat >= 75) {
+                    UI.setDangerOverlay(true);
+                    this.shoutTimer += dt;
+                    UI.setPoliceShout(Math.floor(this.shoutTimer * 1.4) % 2 === 0);
+                } else {
+                    UI.setDangerOverlay(false);
+                    UI.setPoliceShout(false);
+                }
+
+                if (this.threat >= 100) {
+                    GAME_STATE.triggerBusted('경찰 순찰차 포위망에 갇혀 검거되었습니다!');
+                }
+            }
+        };
+
+        /**
+         * 8. RENDER: 2.5D 대한민국 도심 도로, 1인칭 운전석, 미니맵 렌더링
+         */
+        const RENDER = {
+            canvas: null,
+            ctx: null,
+            minimapCanvas: null,
+            minimapCtx: null,
+            width: 0,
+            height: 0,
+
+            init() {
+                this.canvas = document.getElementById('gameCanvas');
+                this.ctx = this.canvas.getContext('2d');
+                this.minimapCanvas = document.getElementById('minimapCanvas');
+                this.minimapCtx = this.minimapCanvas.getContext('2d');
+                this.resize();
+                window.addEventListener('resize', () => this.resize());
+            },
+
+            resize() {
+                this.width = this.canvas.width = window.innerWidth;
+                this.height = this.canvas.height = window.innerHeight;
+                if (this.minimapCanvas) {
+                    const rect = this.minimapCanvas.getBoundingClientRect();
+                    this.minimapCanvas.width = Math.max(140, Math.floor(rect.width || 160));
+                    this.minimapCanvas.height = Math.max(110, Math.floor(rect.height || 120));
+                }
+            },
+
+            drawPolygon(ctx, x1, y1, x2, y2, x3, y3, x4, y4, color) {
+                ctx.fillStyle = color;
+                ctx.beginPath();
+                ctx.moveTo(x1, y1);
+                ctx.lineTo(x2, y2);
+                ctx.lineTo(x3, y3);
+                ctx.lineTo(x4, y4);
+                ctx.closePath();
+                ctx.fill();
+            },
+
+            draw(course) {
+                const ctx = this.ctx;
+                const w = this.width;
+                const h = this.height;
+                if (!ctx || w === 0 || h === 0) return;
+
+                ctx.save();
+                if (CAMERA.shake > 0.1) {
+                    const sx = (Math.random() - 0.5) * CAMERA.shake;
+                    const sy = (Math.random() - 0.5) * CAMERA.shake;
+                    ctx.translate(sx, sy);
+                }
+
+                // 1) 아침~밤 사이(여명/황혼) 하늘 그라데이션
+                const skyGrad = ctx.createLinearGradient(0, 0, 0, h * 0.54);
+                skyGrad.addColorStop(0, course.skyTop);
+                skyGrad.addColorStop(0.62, course.skyMid);
+                skyGrad.addColorStop(1, course.skyHorizon);
+                ctx.fillStyle = skyGrad;
+                ctx.fillRect(0, 0, w, h * 0.55);
+
+                // 지평선 여명 빛무리
+                const glowGrad = ctx.createRadialGradient(w * 0.5, h * 0.5, 10, w * 0.5, h * 0.5, w * 0.52);
+                glowGrad.addColorStop(0, 'rgba(251, 191, 36, 0.32)');
+                glowGrad.addColorStop(0.55, 'rgba(249, 115, 22, 0.12)');
+                glowGrad.addColorStop(1, 'rgba(15, 23, 42, 0)');
+                ctx.fillStyle = glowGrad;
+                ctx.fillRect(0, 0, w, h * 0.55);
+
+                // 하단 기본 지면 배경
+                ctx.fillStyle = course.groundDark;
+                ctx.fillRect(0, h * 0.5, w, h * 0.5);
+
+                // 2) 2.5D 도로 세그먼트 투영
+                const baseSegment = MAP.findSegment(course, PLAYER.z);
+                const baseIndex = baseSegment.index;
+                const basePercent = (PLAYER.z % CONFIG.SEGMENT_LENGTH) / CONFIG.SEGMENT_LENGTH;
+
+                let dx = -(baseSegment.curve * basePercent);
+                let x = 0;
+                let maxY = h;
+
+                const visibleSegments = [];
+
+                for (let n = 0; n < CONFIG.DRAW_DISTANCE; n++) {
+                    const segIndex = baseIndex + n;
+                    if (segIndex >= course.segments.length) break;
+                    const seg = course.segments[segIndex];
+
+                    const camZ = PLAYER.z;
+                    const camX = PLAYER.x * CONFIG.ROAD_HALF_WIDTH;
+                    const camY = CONFIG.CAMERA_HEIGHT;
+
+                    CAMERA.project(seg.p1, camX - x, camY, camZ, CONFIG.CAMERA_DEPTH, w, h, CONFIG.ROAD_HALF_WIDTH);
+                    CAMERA.project(seg.p2, camX - x - dx, camY, camZ, CONFIG.CAMERA_DEPTH, w, h, CONFIG.ROAD_HALF_WIDTH);
+
+                    x += dx;
+                    dx += seg.curve;
+
+                    if (seg.p1.camera.z <= CONFIG.CAMERA_DEPTH || seg.p2.screen.y >= maxY || seg.p2.screen.y >= seg.p1.screen.y) {
+                        continue;
+                    }
+
+                    visibleSegments.push({ seg, clipY: maxY });
+                    maxY = seg.p2.screen.y;
+                }
+
+                // 원거리에서 근거리 역순으로 렌더링
+                for (let i = visibleSegments.length - 1; i >= 0; i--) {
+                    const { seg } = visibleSegments[i];
+                    const p1 = seg.p1.screen;
+                    const p2 = seg.p2.screen;
+                    const isDark = seg.colorGroup === 0;
+
+                    // 지면
+                    ctx.fillStyle = isDark ? course.groundDark : course.groundLight;
+                    ctx.fillRect(0, p2.y, w, p1.y - p2.y + 1);
+
+                    // 외곽 방호벽 / 연석
+                    const r1 = p1.w * 0.065;
+                    const r2 = p2.w * 0.065;
+                    const rumbleColor = isDark ? '#e11d48' : '#f8fafc';
+                    this.drawPolygon(ctx, p1.x - p1.w - r1, p1.y, p1.x - p1.w, p1.y, p2.x - p2.w, p2.y, p2.x - p2.w - r2, p2.y, rumbleColor);
+                    this.drawPolygon(ctx, p1.x + p1.w, p1.y, p1.x + p1.w + r1, p1.y, p2.x + p2.w + r2, p2.y, p2.x + p2.w, p2.y, rumbleColor);
+
+                    // 아스팔트 노면
+                    const roadColor = isDark ? course.roadDark : course.roadLight;
+                    this.drawPolygon(ctx, p1.x - p1.w, p1.y, p1.x + p1.w, p1.y, p2.x + p2.w, p2.y, p2.x - p2.w, p2.y, roadColor);
+
+                    // 대한민국 도로 차선: 중앙 황색 복선
+                    const yelW1 = Math.max(2, p1.w * 0.015);
+                    const yelW2 = Math.max(1.5, p2.w * 0.015);
+                    const yelGap1 = p1.w * 0.022;
+                    const yelGap2 = p2.w * 0.022;
+                    this.drawPolygon(ctx, p1.x - yelGap1 - yelW1, p1.y, p1.x - yelGap1, p1.y, p2.x - yelGap2, p2.y, p2.x - yelGap2 - yelW2, p2.y, '#facc15');
+                    this.drawPolygon(ctx, p1.x + yelGap1, p1.y, p1.x + yelGap1 + yelW1, p1.y, p2.x + yelGap2 + yelW2, p2.y, p2.x + yelGap2, p2.y, '#facc15');
+
+                    // 백색 점선 차선 구분선 (좌/우 2차로)
+                    if (!isDark) {
+                        const laneW1 = Math.max(1.5, p1.w * 0.014);
+                        const laneW2 = Math.max(1, p2.w * 0.014);
+                        [-0.5, 0.5].forEach((laneOffset) => {
+                            const lx1 = p1.x + p1.w * laneOffset;
+                            const lx2 = p2.x + p2.w * laneOffset;
+                            this.drawPolygon(ctx, lx1 - laneW1, p1.y, lx1 + laneW1, p1.y, lx2 + laneW2, p2.y, lx2 - laneW2, p2.y, 'rgba(248, 250, 252, 0.88)');
+                        });
+                    }
+
+                    // 우측 청색 버스전용/갓길선
+                    const blueW1 = Math.max(2, p1.w * 0.018);
+                    const blueW2 = Math.max(1.5, p2.w * 0.018);
+                    this.drawPolygon(ctx, p1.x + p1.w * 0.91, p1.y, p1.x + p1.w * 0.91 + blueW1, p1.y, p2.x + p2.w * 0.91 + blueW2, p2.y, p2.x + p2.w * 0.91, p2.y, '#38bdf8');
+
+                    // 검문소(체크포인트) 아치
+                    if (seg.isCheckpoint) {
+                        const archH = p1.w * 0.58;
+                        ctx.fillStyle = seg.checkpointPassed ? 'rgba(52, 211, 153, 0.35)' : 'rgba(251, 191, 36, 0.45)';
+                        ctx.fillRect(p1.x - p1.w, p1.y - archH, p1.w * 2, Math.max(6, archH * 0.22));
+                        if (p1.w > 90) {
+                            ctx.fillStyle = '#0f172a';
+                            ctx.font = `900 ${Math.max(10, Math.floor(p1.w * 0.09))}px "Noto Sans KR", sans-serif`;
+                            ctx.textAlign = 'center';
+                            ctx.fillText(seg.checkpointPassed ? '검문소 통과 완료' : '검문소 돌파 (+8초)', p1.x, p1.y - archH * 0.84);
+                        }
+                    }
+
+                    // 도로 위 경찰 차단 바리케이드 장애물
+                    if (seg.obstacle) {
+                        const ox = p1.x + p1.w * seg.obstacle.x;
+                        const ow = p1.w * 0.28;
+                        const oh = p1.w * 0.14;
+                        if (ow > 6) {
+                            ctx.fillStyle = '#f97316';
+                            ctx.fillRect(ox - ow / 2, p1.y - oh, ow, oh);
+                            ctx.fillStyle = '#f8fafc';
+                            ctx.fillRect(ox - ow * 0.35, p1.y - oh * 0.72, ow * 0.7, oh * 0.28);
+                        }
+                    }
+
+                    // 도로변 도심 빌딩 & 가로등
+                    if (seg.buildings && seg.buildings.length > 0) {
+                        seg.buildings.forEach((b) => {
+                            const bw = p1.w * 0.65;
+                            const bh = p1.screen ? 0 : (p1.w * (b.height / 2400));
+                            const bx = b.side < 0 ? (p1.x - p1.w * 1.25 - bw) : (p1.x + p1.w * 1.25);
+                            if (bw > 4 && bh > 6) {
+                                ctx.fillStyle = b.color;
+                                ctx.fillRect(bx, p1.y - bh, bw, bh);
+                                // 한국 도심 간판/창문 네온 포인트
+                                ctx.fillStyle = b.neon;
+                                ctx.fillRect(bx + bw * 0.15, p1.y - bh * 0.75, bw * 0.7, Math.max(2, bh * 0.06));
+                            }
+                        });
+                    }
+
+                    // 한국형 녹색/청색 도로 안내 표지판
+                    if (seg.sign && p1.w > 75) {
+                        const poleX = p1.x + p1.w * 1.08;
+                        const poleH = p1.w * 0.55;
+                        const boardW = p1.w * 0.72;
+                        const boardH = p1.w * 0.22;
+                        ctx.strokeStyle = '#94a3b8';
+                        ctx.lineWidth = Math.max(2, p1.w * 0.02);
+                        ctx.beginPath();
+                        ctx.moveTo(poleX, p1.y);
+                        ctx.lineTo(poleX, p1.y - poleH);
+                        ctx.stroke();
+
+                        ctx.fillStyle = '#065f46';
+                        ctx.strokeStyle = '#ecfdf5';
+                        ctx.lineWidth = Math.max(1.5, p1.w * 0.012);
+                        ctx.fillRect(poleX - boardW * 0.5, p1.y - poleH - boardH * 0.5, boardW, boardH);
+                        ctx.strokeRect(poleX - boardW * 0.5, p1.y - poleH - boardH * 0.5, boardW, boardH);
+
+                        ctx.fillStyle = '#ffffff';
+                        ctx.font = `700 ${Math.max(8, Math.floor(boardH * 0.42))}px "Noto Sans KR", sans-serif`;
+                        ctx.textAlign = 'center';
+                        ctx.fillText(seg.sign, poleX, p1.y - poleH + boardH * 0.14);
+                    }
+                }
+
+                // 3) 1인칭 운전석 콕핏 (룸미러 + 대시보드 + 스티어링 휠)
+                if (GAME_STATE.phase === 'playing' || GAME_STATE.phase === 'paused') {
+                    this.drawFirstPersonCockpit(ctx, w, h);
+                }
+
+                ctx.restore();
+
+                // 4) 좌측 상단 실시간 도주 경로 미니맵
+                if (GAME_STATE.phase === 'playing' || GAME_STATE.phase === 'paused') {
+                    this.drawMinimap(course);
+                }
+            },
+
+            drawFirstPersonCockpit(ctx, w, h) {
+                const steer = PLAYER.steerAngle;
+                const kmh = PLAYER.getKmh();
+
+                // 상단 중앙 룸미러 (후방 경찰 추격 표시)
+                const mirrorW = Math.min(260, w * 0.34);
+                const mirrorH = Math.max(54, mirrorW * 0.26);
+                const mx = w * 0.5 - mirrorW * 0.5;
+                const my = Math.max(76, h * 0.11);
+
+                ctx.save();
+                ctx.fillStyle = '#090d16';
+                ctx.strokeStyle = '#334155';
+                ctx.lineWidth = 4;
+                ctx.beginPath();
+                ctx.roundRect(mx, my, mirrorW, mirrorH, 14);
+                ctx.fill();
+                ctx.stroke();
+
+                ctx.clip();
+                // 룸미러 내부 후방 도로
+                ctx.fillStyle = '#1e293b';
+                ctx.fillRect(mx, my + mirrorH * 0.45, mirrorW, mirrorH * 0.55);
+
+                // 경찰 위협도에 따라 룸미러 속 순찰차 크기 변화 (기본 거리를 멀게 표시)
+                const threatRatio = POLICE.threat / 100;
+                const copScale = 0.16 + Math.pow(threatRatio, 1.35) * 0.84;
+                const copW = mirrorW * 0.24 * copScale;
+                const copH = mirrorH * 0.38 * copScale;
+                const copX = mx + mirrorW * 0.5 - copW / 2;
+                const copY = my + mirrorH * (0.34 + threatRatio * 0.12);
+
+                // 한국형 순찰차(흰색 + 남청색) & 적청 경광등
+                if (POLICE.active) {
+                    ctx.fillStyle = '#f8fafc';
+                    ctx.fillRect(copX, copY, copW, copH);
+                    ctx.fillStyle = '#1e3a8a';
+                    ctx.fillRect(copX, copY + copH * 0.5, copW, copH * 0.5);
+
+                    const blink = Math.floor(performance.now() / 160) % 2 === 0;
+                    ctx.fillStyle = blink ? '#ef4444' : '#3b82f6';
+                    ctx.fillRect(copX + copW * 0.2, copY - copH * 0.2, copW * 0.25, copH * 0.22);
+                    ctx.fillStyle = blink ? '#3b82f6' : '#ef4444';
+                    ctx.fillRect(copX + copW * 0.55, copY - copH * 0.2, copW * 0.25, copH * 0.22);
+                } else {
+                    ctx.fillStyle = 'rgba(148, 163, 184, 0.75)';
+                    ctx.font = '700 11px "Noto Sans KR", sans-serif';
+                    ctx.textAlign = 'center';
+                    ctx.fillText('후방 양호 (경찰 출동 대기)', mx + mirrorW * 0.5, my + mirrorH * 0.58);
+                }
+                ctx.restore();
+
+                // 하단 운전석 대시보드
+                const dashTop = h * 0.82;
+                const dashGrad = ctx.createLinearGradient(0, dashTop, 0, h);
+                dashGrad.addColorStop(0, '#111827');
+                dashGrad.addColorStop(1, '#030712');
+                ctx.fillStyle = dashGrad;
+                ctx.beginPath();
+                ctx.moveTo(0, h);
+                ctx.lineTo(0, dashTop + 26);
+                ctx.quadraticCurveTo(w * 0.5, dashTop - 18, w, dashTop + 26);
+                ctx.lineTo(w, h);
+                ctx.closePath();
+                ctx.fill();
+
+                ctx.strokeStyle = 'rgba(56, 189, 248, 0.35)';
+                ctx.lineWidth = 2;
+                ctx.stroke();
+
+                // 계기판 클러스터 (핸들 뒤 디지털 속도 표시)
+                const wheelX = w * 0.5 + steer * 18;
+                const wheelY = h * 0.91;
+                const wheelR = Math.min(132, Math.max(82, w * 0.11));
+
+                ctx.fillStyle = '#090d1a';
+                ctx.beginPath();
+                ctx.roundRect(wheelX - 66, dashTop + 8, 132, 42, 10);
+                ctx.fill();
+                ctx.fillStyle = '#38bdf8';
+                ctx.font = '900 18px "Inter", sans-serif';
+                ctx.textAlign = 'center';
+                ctx.fillText(`${kmh} km/h`, wheelX, dashTop + 35);
+
+                // 회전하는 스티어링 휠(운전대)
+                ctx.save();
+                ctx.translate(wheelX, wheelY);
+                ctx.rotate(steer * 0.68);
+
+                ctx.strokeStyle = '#1f2937';
+                ctx.lineWidth = Math.max(14, wheelR * 0.16);
+                ctx.beginPath();
+                ctx.arc(0, 0, wheelR, 0, Math.PI * 2);
+                ctx.stroke();
+
+                // 핸들 상단 정렬 마커
+                ctx.strokeStyle = '#f59e0b';
+                ctx.lineWidth = 5;
+                ctx.beginPath();
+                ctx.moveTo(0, -wheelR - 6);
+                ctx.lineTo(0, -wheelR + 6);
+                ctx.stroke();
+
+                // 핸들 스포크 및 중앙 경적 패드
+                ctx.strokeStyle = '#374151';
+                ctx.lineWidth = Math.max(10, wheelR * 0.12);
+                ctx.beginPath();
+                ctx.moveTo(-wheelR * 0.88, 0);
+                ctx.lineTo(wheelR * 0.88, 0);
+                ctx.moveTo(0, 0);
+                ctx.lineTo(0, wheelR * 0.88);
+                ctx.stroke();
+
+                ctx.fillStyle = '#111827';
+                ctx.beginPath();
+                ctx.arc(0, 0, wheelR * 0.28, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.restore();
+            },
+
+            drawMinimap(course) {
+                const ctx = this.minimapCtx;
+                const c = this.minimapCanvas;
+                if (!ctx || !c) return;
+
+                const w = c.width;
+                const h = c.height;
+                ctx.clearRect(0, 0, w, h);
+
+                const pts = course.minimapPoints;
+                if (!pts || pts.length < 2) return;
+
+                let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+                pts.forEach((p) => {
+                    if (p.x < minX) minX = p.x;
+                    if (p.x > maxX) maxX = p.x;
+                    if (p.y < minY) minY = p.y;
+                    if (p.y > maxY) maxY = p.y;
+                });
+
+                const spanX = Math.max(1, maxX - minX);
+                const spanY = Math.max(1, maxY - minY);
+                const pad = 12;
+                const scale = Math.min((w - pad * 2) / spanX, (h - pad * 2) / spanY);
+                const offsetX = (w - spanX * scale) / 2 - minX * scale;
+                const offsetY = (h - spanY * scale) / 2 - minY * scale;
+
+                const toCanvas = (p) => ({
+                    x: p.x * scale + offsetX,
+                    y: p.y * scale + offsetY
+                });
+
+                // 전체 도주 경로 선
+                ctx.strokeStyle = '#475569';
+                ctx.lineWidth = 3;
+                ctx.beginPath();
+                pts.forEach((p, idx) => {
+                    const cp = toCanvas(p);
+                    if (idx === 0) ctx.moveTo(cp.x, cp.y);
+                    else ctx.lineTo(cp.x, cp.y);
+                });
+                ctx.stroke();
+
+                // 검문소 마커
+                pts.forEach((p) => {
+                    if (p.isCheckpoint) {
+                        const cp = toCanvas(p);
+                        ctx.fillStyle = '#fbbf24';
+                        ctx.beginPath();
+                        ctx.arc(cp.x, cp.y, 2.8, 0, Math.PI * 2);
+                        ctx.fill();
+                    }
+                });
+
+                const totalUnits = course.segments.length * CONFIG.SEGMENT_LENGTH;
+                const progress = Math.max(0, Math.min(1, PLAYER.z / Math.max(1, totalUnits)));
+                const playerIdx = Math.min(pts.length - 1, Math.floor(progress * (pts.length - 1)));
+
+                // 경찰 마커 (플레이어보다 훨씬 뒤쪽에서 추격하도록 간격 확대)
+                const copGap = Math.max(2, Math.round((1 - POLICE.threat / 100) * 18));
+                const copIdx = Math.max(0, playerIdx - copGap);
+                const copC = toCanvas(pts[copIdx]);
+                ctx.fillStyle = '#f43f5e';
+                ctx.beginPath();
+                ctx.arc(copC.x, copC.y, 3.4, 0, Math.PI * 2);
+                ctx.fill();
+
+                // 플레이어 마커
+                const playerC = toCanvas(pts[playerIdx]);
+                ctx.fillStyle = '#34d399';
+                ctx.beginPath();
+                ctx.arc(playerC.x, playerC.y, 4.2, 0, Math.PI * 2);
+                ctx.fill();
+            }
+        };
+
+        /**
+         * 9. UI: 화면 전환, HUD 갱신, 모달 제어
+         */
+        const UI = {
+            bannerTimer: 0,
+
+            init() {
+                this.renderCourseCards();
+                this.updateCharacterSelectionUI();
+                this.updateBestTimeUI();
+
+                // 캐릭터 선택 버튼
+                document.querySelectorAll('.char-select-btn').forEach((btn) => {
+                    btn.addEventListener('click', () => {
+                        PLAYER.characterId = btn.dataset.char;
+                        this.updateCharacterSelectionUI();
+                    });
+                });
+
+                // 캐릭터 선택 -> 맵 선택 화면 이동
+                document.getElementById('toMapSelectBtn').addEventListener('click', () => {
+                    document.getElementById('characterScreen').classList.add('hidden');
+                    const menu = document.getElementById('menuScreen');
+                    menu.classList.remove('hidden');
+                    menu.classList.add('flex');
+                });
+
+                // 맵 선택 -> 캐릭터 변경 화면 복귀
+                document.getElementById('backToCharBtn').addEventListener('click', () => {
+                    const menu = document.getElementById('menuScreen');
+                    menu.classList.add('hidden');
+                    menu.classList.remove('flex');
+                    document.getElementById('characterScreen').classList.remove('hidden');
+                });
+
+                // 게임 시작 / 일시정지 / 재시작 버튼
+                document.getElementById('startBtn').addEventListener('click', () => GAME_STATE.startGame());
+                document.getElementById('pauseBtn').addEventListener('click', () => GAME_STATE.pauseGame());
+                document.getElementById('resumeBtn').addEventListener('click', () => GAME_STATE.resumeGame());
+                document.getElementById('restartFromPauseBtn').addEventListener('click', () => GAME_STATE.startGame());
+                document.getElementById('menuFromPauseBtn').addEventListener('click', () => GAME_STATE.goToMenu());
+                document.getElementById('retryBtn').addEventListener('click', () => GAME_STATE.startGame());
+                document.getElementById('backToMenuBtn').addEventListener('click', () => GAME_STATE.goToMenu());
+            },
+
+            updateCharacterSelectionUI() {
+                const charInfo = PLAYER.getCharacter();
+                document.getElementById('selectedCharPreview').textContent = charInfo.name;
+                document.getElementById('mapScreenCharName').textContent = charInfo.name;
+
+                document.querySelectorAll('.char-select-btn').forEach((btn) => {
+                    const isSelected = btn.dataset.char === PLAYER.characterId;
+                    if (isSelected) {
+                        btn.classList.remove('border-slate-700/80', 'bg-slate-900/60');
+                        btn.classList.add('border-sky-400', 'bg-sky-500/15');
+                    } else {
+                        btn.classList.remove('border-sky-400', 'bg-sky-500/15');
+                        btn.classList.add('border-slate-700/80', 'bg-slate-900/60');
+                    }
+                });
+            },
+
+            renderCourseCards() {
+                const grid = document.getElementById('courseGrid');
+                grid.innerHTML = '';
+
+                Object.values(MAP.courses).forEach((course) => {
+                    const isSelected = course.id === MAP.selectedId;
+                    const card = document.createElement('button');
+                    card.type = 'button';
+                    card.className = `text-left rounded-2xl p-4 border-2 transition cursor-pointer flex flex-col justify-between gap-2 ${
+                        isSelected
+                            ? 'border-amber-400 bg-amber-500/15 shadow-lg shadow-amber-500/10'
+                            : 'border-slate-700/80 bg-slate-900/65 hover:border-slate-500'
+                    }`;
+                    card.innerHTML = `
+                        <div class="flex items-center justify-between gap-2">
+                            <span class="font-black text-base text-white">${course.name}</span>
+                            <span class="text-[11px] font-extrabold px-2.5 py-0.5 rounded-full border ${course.badgeColor}">난이도: ${course.difficulty}</span>
+                        </div>
+                        <p class="text-xs text-slate-300 leading-relaxed">${course.desc}</p>
+                    `;
+                    card.addEventListener('click', () => {
+                        MAP.selectedId = course.id;
+                        this.renderCourseCards();
+                    });
+                    grid.appendChild(card);
+                });
+            },
+
+            showBanner(text, type = 'info') {
+                const el = document.getElementById('hudBanner');
+                el.textContent = text;
+                el.classList.remove('hidden', 'bg-amber-500/95', 'bg-rose-600/95', 'bg-emerald-400/95', 'text-white', 'text-slate-950');
+                if (type === 'danger') {
+                    el.classList.add('bg-rose-600/95', 'text-white');
+                } else if (type === 'success') {
+                    el.classList.add('bg-emerald-400/95', 'text-slate-950');
+                } else {
+                    el.classList.add('bg-amber-500/95', 'text-slate-950');
+                }
+                this.bannerTimer = 2.6;
+            },
+
+            setDangerOverlay(active) {
+                const el = document.getElementById('dangerOverlay');
+                el.classList.toggle('hidden', !active);
+            },
+
+            setPoliceShout(active) {
+                const el = document.getElementById('policeShoutBanner');
+                el.classList.toggle('hidden', !active);
+            },
+
+            updateHUD(dt, course) {
+                if (this.bannerTimer > 0) {
+                    this.bannerTimer -= dt;
+                    if (this.bannerTimer <= 0) {
+                        document.getElementById('hudBanner').classList.add('hidden');
+                    }
+                }
+
+                // 남은 시간 포맷 (MM:SS.d)
+                const t = Math.max(0, GAME_STATE.timeLeft);
+                const mins = Math.floor(t / 60);
+                const secs = (t % 60).toFixed(1).padStart(4, '0');
+                document.getElementById('hudTimer').textContent = `${String(mins).padStart(2, '0')}:${secs}`;
+
+                // 도주 거리 및 진행률
+                const meters = PLAYER.getMeters(course);
+                const pct = Math.min(100, Math.round((meters / CONFIG.TARGET_METERS) * 100));
+                document.getElementById('hudDistance').textContent = `${meters} / ${CONFIG.TARGET_METERS}m`;
+                document.getElementById('hudProgressPct').textContent = `${pct}%`;
+
+                // 속도
+                document.getElementById('hudSpeed').textContent = String(PLAYER.getKmh());
+
+                // 경찰 위협도
+                const threatPct = Math.round(POLICE.threat);
+                document.getElementById('hudThreatBar').style.width = `${threatPct}%`;
+                const threatLabel = document.getElementById('hudThreatLabel');
+                if (!POLICE.active) {
+                    const remainGrace = Math.max(0, CONFIG.GRACE_PERIOD - GAME_STATE.elapsed).toFixed(1);
+                    threatLabel.textContent = `출발 유예 ${remainGrace}초`;
+                    threatLabel.className = 'text-emerald-300';
+                } else if (threatPct >= 75) {
+                    threatLabel.textContent = `위험 (${threatPct}%)`;
+                    threatLabel.className = 'text-rose-400 font-black';
+                } else if (threatPct >= 40) {
+                    threatLabel.textContent = `추격 중 (${threatPct}%)`;
+                    threatLabel.className = 'text-amber-300';
+                } else {
+                    threatLabel.textContent = `원거리 추적 (${threatPct}%)`;
+                    threatLabel.className = 'text-sky-300';
+                }
+            },
+
+            updateBestTimeUI() {
+                try {
+                    const best = localStorage.getItem('midnight_outlaw_best_dist');
+                    document.getElementById('bestTimeDisplay').textContent = best ? `${best}m 돌파` : '기록 없음';
+                } catch (_) {
+                    document.getElementById('bestTimeDisplay').textContent = '기록 없음';
+                }
+            }
+        };
+
+        /**
+         * 10. GAME_STATE: 게임 흐름 및 상태 머신
+         */
+        const GAME_STATE = {
+            phase: 'menu', // 'menu' | 'playing' | 'paused' | 'ended'
+            timeLeft: CONFIG.INITIAL_TIME,
+            elapsed: 0,
+
+            hideAllOverlays() {
+                ['characterScreen', 'menuScreen', 'pauseScreen', 'resultScreen'].forEach((id) => {
+                    const el = document.getElementById(id);
+                    el.classList.add('hidden');
+                    el.classList.remove('flex');
+                });
+            },
+
+            startGame() {
+                const course = MAP.getSelectedCourse();
+                course.segments.forEach((s) => { s.checkpointPassed = false; });
+
+                PLAYER.reset();
+                POLICE.reset();
+                CAMERA.shake = 0;
+                this.timeLeft = CONFIG.INITIAL_TIME;
+                this.elapsed = 0;
+                this.phase = 'playing';
+
+                this.hideAllOverlays();
+                UI.setDangerOverlay(false);
+                UI.setPoliceShout(false);
+
+                const hud = document.getElementById('hud');
+                hud.classList.remove('hidden');
+                hud.classList.add('flex');
+
+                const touch = document.getElementById('touchControls');
+                touch.classList.remove('hidden');
+
+                document.getElementById('hudCourseName').textContent = course.name;
+                document.getElementById('hudCharBadge').textContent = PLAYER.getCharacter().shortName;
+                UI.showBanner('🏁 도주 시작! 5초 뒤 경찰이 추격을 개시합니다!', 'info');
+            },
+
+            pauseGame() {
+                if (this.phase !== 'playing') return;
+                this.phase = 'paused';
+                const p = document.getElementById('pauseScreen');
+                p.classList.remove('hidden');
+                p.classList.add('flex');
+            },
+
+            resumeGame() {
+                if (this.phase !== 'paused') return;
+                this.phase = 'playing';
+                const p = document.getElementById('pauseScreen');
+                p.classList.add('hidden');
+                p.classList.remove('flex');
+            },
+
+            goToMenu() {
+                this.phase = 'menu';
+                this.hideAllOverlays();
+                UI.setDangerOverlay(false);
+                UI.setPoliceShout(false);
+                document.getElementById('hud').classList.add('hidden');
+                document.getElementById('hud').classList.remove('flex');
+                document.getElementById('touchControls').classList.add('hidden');
+
+                const menu = document.getElementById('menuScreen');
+                menu.classList.remove('hidden');
+                menu.classList.add('flex');
+            },
+
+            triggerBusted(reason) {
+                if (this.phase === 'ended') return;
+                this.endRun(false, '추격 종료 • 검거됨', '경찰에 검거되었습니다!', reason);
+            },
+
+            triggerTimeOut() {
+                if (this.phase === 'ended') return;
+                this.endRun(false, '추격 종료 • 시간 초과', '도주 제한시간이 종료되었습니다!', '1분 30초 안에 도주 경로를 돌파하지 못했습니다.');
+            },
+
+            triggerEscaped() {
+                if (this.phase === 'ended') return;
+                this.endRun(true, '도주 완전 성공!', '경찰 포위망을 완벽히 따돌렸습니다!', '12,000m 도주 경로를 완주하여 유유히 도심을 빠져나갔습니다!');
+            },
+
+            endRun(isWin, badgeText, titleText, reasonText) {
+                this.phase = 'ended';
+                UI.setDangerOverlay(false);
+                UI.setPoliceShout(false);
+                document.getElementById('touchControls').classList.add('hidden');
+
+                const course = MAP.getSelectedCourse();
+                const meters = PLAYER.getMeters(course);
+
+                try {
+                    const prev = Number(localStorage.getItem('midnight_outlaw_best_dist') || 0);
+                    if (meters > prev) {
+                        localStorage.setItem('midnight_outlaw_best_dist', String(meters));
+                    }
+                    UI.updateBestTimeUI();
+                } catch (_) {}
+
+                const badge = document.getElementById('resultBadge');
+                badge.textContent = badgeText;
+                badge.className = isWin
+                    ? 'inline-block px-3.5 py-1 rounded-full text-xs font-black tracking-wider bg-emerald-500/20 text-emerald-300 border border-emerald-400/40 mb-3'
+                    : 'inline-block px-3.5 py-1 rounded-full text-xs font-black tracking-wider bg-rose-500/20 text-rose-300 border border-rose-400/40 mb-3';
+
+                document.getElementById('resultTitle').textContent = titleText;
+                document.getElementById('resultReason').textContent = reasonText;
+                document.getElementById('resDist').textContent = `${meters}m`;
+                document.getElementById('resTime').textContent = `${this.elapsed.toFixed(1)}초`;
+                document.getElementById('resChar').textContent = PLAYER.getCharacter().shortName;
+
+                const modal = document.getElementById('resultScreen');
+                modal.classList.remove('hidden');
+                modal.classList.add('flex');
+            }
+        };
+
+        /**
+         * 11. GAME_LOOP: 고정 스텝 안정화 메인 루프
+         */
+        const GAME_LOOP = {
+            lastTime: 0,
+
+            start() {
+                this.lastTime = performance.now();
+                const tick = (now) => {
+                    const dt = Math.min(0.05, Math.max(0.001, (now - this.lastTime) / 1000));
+                    this.lastTime = now;
+
+                    const course = MAP.getSelectedCourse();
+
+                    if (GAME_STATE.phase === 'playing') {
+                        GAME_STATE.elapsed += dt;
+                        GAME_STATE.timeLeft -= dt;
+
+                        if (GAME_STATE.timeLeft <= 0) {
+                            GAME_STATE.timeLeft = 0;
+                            GAME_STATE.triggerTimeOut();
+                        } else {
+                            PLAYER.update(dt, course);
+                            if (GAME_STATE.phase === 'playing') {
+                                CHECKPOINT.update(course);
+                                POLICE.update(dt, GAME_STATE.elapsed);
+                                CAMERA.update(dt);
+                                UI.updateHUD(dt, course);
+                            }
+                        }
+                    }
+
+                    RENDER.draw(course);
+                    requestAnimationFrame(tick);
+                };
+                requestAnimationFrame(tick);
+            }
+        };
+
+        // 초기화 및 실행
+        window.addEventListener('DOMContentLoaded', () => {
+            MAP.buildAllCourses();
+            INPUT.init();
+            RENDER.init();
+            UI.init();
+            GAME_LOOP.start();
+        });
+    </script>
+</body>
+</html>
