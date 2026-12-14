@@ -1,0 +1,1728 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>BACKROOMS: FIND THE EXIT</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Share+Tech+Mono&family=Noto+Sans+KR:wght@400;700;900&display=swap" rel="stylesheet">
+    <style>
+        body, html {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background-color: #050505;
+            font-family: 'Noto Sans KR', sans-serif;
+            user-select: none;
+        }
+        .mono {
+            font-family: 'Share Tech Mono', monospace;
+        }
+        /* VHS & 공포 화면 필터 효과 */
+        .crt-overlay {
+            background: linear-gradient(rgba(18, 16, 16, 0) 50%, rgba(0, 0, 0, 0.25) 50%), linear-gradient(90deg, rgba(255, 0, 0, 0.04), rgba(0, 255, 0, 0.01), rgba(0, 0, 255, 0.04));
+            background-size: 100% 3px, 6px 100%;
+            pointer-events: none;
+        }
+        .vignette {
+            box-shadow: inset 0 0 120px rgba(0,0,0,0.92);
+            pointer-events: none;
+        }
+        @keyframes anomalyShake {
+            0% { transform: translate(0, 0) skewX(0deg); filter: hue-rotate(0deg) contrast(100%); }
+            20% { transform: translate(-4px, 2px) skewX(-2deg); filter: hue-rotate(90deg) contrast(180%); }
+            40% { transform: translate(4px, -2px) skewX(2deg); filter: invert(0.15); }
+            60% { transform: translate(-2px, -3px) skewX(0deg); filter: hue-rotate(-60deg) contrast(150%); }
+            80% { transform: translate(3px, 1px) skewX(1deg); }
+            100% { transform: translate(0, 0) skewX(0deg); filter: hue-rotate(0deg) contrast(100%); }
+        }
+        .anomaly-active {
+            animation: anomalyShake 0.25s infinite;
+        }
+        .danger-pulse {
+            box-shadow: inset 0 0 140px rgba(180, 0, 0, 0.85);
+            transition: box-shadow 0.2s ease;
+        }
+        /* 스크롤바 커스텀 */
+        ::-webkit-scrollbar { width: 6px; }
+        ::-webkit-scrollbar-track { background: #1a1812; }
+        ::-webkit-scrollbar-thumb { background: #6b5e2b; border-radius: 3px; }
+    </style>
+</head>
+<body class="text-stone-200">
+
+    <!-- 3D 렌더링 캔버스 컨테이너 -->
+    <div id="game-container" class="fixed inset-0 w-full h-full z-0"></div>
+
+    <!-- 화면 효과 오버레이 (비네팅, VHS 스캔라인, 공포/이상현상 효과) -->
+    <div id="fx-overlay" class="fixed inset-0 z-10 vignette crt-overlay transition-all duration-300"></div>
+
+    <!-- HUD (플레이 중 표시) -->
+    <div id="hud" class="fixed inset-0 z-20 pointer-events-none hidden flex-col justify-between p-4 sm:p-6">
+        <!-- 상단 바: 생존 시간, 이상 현상 타이머, 증거 수집 현황 -->
+        <div class="flex justify-between items-start gap-4">
+            <div class="bg-black/70 border border-yellow-900/60 backdrop-blur-sm px-4 py-2.5 rounded-lg shadow-lg">
+                <div class="text-xs text-yellow-500/80 uppercase tracking-wider font-bold">SURVIVAL TIME</div>
+                <div id="hud-time" class="text-2xl sm:text-3xl font-bold text-yellow-100 mono">00:00</div>
+                <div class="text-[11px] text-red-400/90 mt-0.5 mono" id="hud-anomaly-timer">NEXT ANOMALY: 03:00</div>
+            </div>
+
+            <div class="bg-black/70 border border-yellow-900/60 backdrop-blur-sm px-4 py-2.5 rounded-lg shadow-lg text-right">
+                <div class="text-xs text-yellow-500/80 uppercase tracking-wider font-bold">ESCAPE PROGRESS</div>
+                <div class="text-lg sm:text-xl font-bold text-amber-300 mt-0.5">
+                    핵심 증거: <span id="hud-evidence-count" class="mono text-white">0 / 3</span>
+                </div>
+                <div id="hud-objective" class="text-xs text-stone-400 mt-0.5">방들을 수색하여 탈출 단서와 부품을 찾으세요</div>
+            </div>
+        </div>
+
+        <!-- 중앙 조준점 및 상호작용 프롬프트 -->
+        <div class="flex flex-col items-center justify-center my-auto">
+            <div id="crosshair" class="w-1.5 h-1.5 bg-white/70 rounded-full shadow-[0_0_6px_rgba(255,255,255,0.8)] transition-transform duration-150"></div>
+            <div id="interact-prompt" class="mt-4 bg-black/85 border border-yellow-500/70 text-yellow-200 px-4 py-1.5 rounded-full text-sm font-bold tracking-wide shadow-xl hidden">
+                [E] 상호작용
+            </div>
+            <div id="toast-message" class="mt-3 bg-red-950/90 border border-red-500/70 text-red-100 px-5 py-2 rounded-lg text-sm font-bold shadow-2xl opacity-0 transition-opacity duration-300">
+                메시지
+            </div>
+        </div>
+
+        <!-- 하단 바: 스태미나, 손전등 배터리, 조작 힌트 -->
+        <div class="flex flex-col sm:flex-row justify-between items-end gap-4">
+            <div class="w-full sm:w-72 bg-black/75 border border-stone-700/80 backdrop-blur-sm p-3.5 rounded-lg space-y-2.5">
+                <div>
+                    <div class="flex justify-between text-xs mb-1">
+                        <span class="text-stone-300 font-bold">STAMINA (Shift)</span>
+                        <span id="hud-stamina-text" class="mono text-stone-400">100%</span>
+                    </div>
+                    <div class="w-full h-2 bg-stone-800 rounded-full overflow-hidden">
+                        <div id="hud-stamina-bar" class="h-full bg-emerald-400 transition-all duration-75" style="width: 100%;"></div>
+                    </div>
+                </div>
+                <div>
+                    <div class="flex justify-between text-xs mb-1">
+                        <span class="text-amber-300 font-bold">FLASHLIGHT (F)</span>
+                        <span id="hud-battery-text" class="mono text-amber-200">100%</span>
+                    </div>
+                    <div class="w-full h-2 bg-stone-800 rounded-full overflow-hidden">
+                        <div id="hud-battery-bar" class="h-full bg-amber-400 transition-all duration-150" style="width: 100%;"></div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="hidden md:flex bg-black/60 border border-stone-800 px-4 py-2.5 rounded-lg text-xs text-stone-400 gap-4 mono">
+                <span>[WASD] 이동</span>
+                <span>[SHIFT] 달리기</span>
+                <span>[F] 손전등</span>
+                <span>[E] 조사/줍기</span>
+                <span>[TAB / I] 인벤토리</span>
+                <span>[ESC] 일시정지</span>
+            </div>
+        </div>
+    </div>
+
+    <!-- 인벤토리 및 아이템 조합 모달 -->
+    <div id="inventory-modal" class="fixed inset-0 z-30 bg-black/85 backdrop-blur-md hidden items-center justify-center p-4">
+        <div class="bg-stone-900 border-2 border-yellow-800/70 rounded-xl max-w-4xl w-full max-h-[90vh] flex flex-col overflow-hidden shadow-2xl">
+            <div class="flex justify-between items-center px-6 py-4 bg-stone-950 border-b border-yellow-900/50">
+                <div>
+                    <h2 class="text-xl font-black text-yellow-400 tracking-wider">INVENTORY & CRAFTING</h2>
+                    <p class="text-xs text-stone-400">수집한 단서를 확인하고 두 아이템을 선택해 조합하세요.</p>
+                </div>
+                <button id="close-inv-btn" class="px-4 py-1.5 bg-stone-800 hover:bg-stone-700 text-stone-200 rounded-lg text-sm font-bold border border-stone-600">
+                    닫기 [TAB / ESC]
+                </button>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-12 gap-4 p-6 overflow-y-auto flex-1">
+                <!-- 왼쪽: 아이템 슬롯 목록 -->
+                <div class="md:col-span-7 flex flex-col">
+                    <h3 class="text-sm font-bold text-stone-300 mb-2 uppercase tracking-wider">보유 아이템</h3>
+                    <div id="inventory-grid" class="grid grid-cols-3 sm:grid-cols-4 gap-2.5 bg-stone-950/80 p-3 rounded-lg border border-stone-800 min-h-[240px] content-start">
+                        <!-- JS로 동적 생성 -->
+                    </div>
+                </div>
+
+                <!-- 오른쪽: 상세 설명 및 조합창 -->
+                <div class="md:col-span-5 flex flex-col justify-between bg-stone-950/90 p-4 rounded-lg border border-stone-800">
+                    <div>
+                        <h3 class="text-sm font-bold text-yellow-500/90 mb-1 uppercase tracking-wider">아이템 정보</h3>
+                        <div id="item-detail-box" class="bg-stone-900/90 p-3.5 rounded-lg border border-stone-800 min-h-[120px]">
+                            <div id="detail-name" class="font-bold text-base text-white">선택된 아이템 없음</div>
+                            <div id="detail-type" class="text-[11px] text-amber-400 mono mt-0.5"></div>
+                            <p id="detail-desc" class="text-xs text-stone-300 mt-2 leading-relaxed">인벤토리에서 아이템을 클릭하면 상세 설명과 암호 힌트를 확인할 수 있습니다.</p>
+                        </div>
+                        <button id="use-item-btn" class="w-full mt-2 py-2 bg-amber-700 hover:bg-amber-600 disabled:opacity-30 text-white font-bold rounded-lg text-xs transition hidden">
+                            아이템 사용하기
+                        </button>
+                    </div>
+
+                    <!-- 조합 영역 -->
+                    <div class="mt-4 pt-4 border-t border-stone-800">
+                        <h3 class="text-sm font-bold text-emerald-400 mb-2 uppercase tracking-wider">아이템 조합 (2개 선택)</h3>
+                        <div class="flex items-center justify-between gap-2 mb-3">
+                            <div id="craft-slot-1" class="flex-1 h-14 bg-stone-900 border border-dashed border-stone-600 rounded-lg flex items-center justify-center text-xs text-stone-400 text-center px-1 cursor-pointer hover:border-yellow-500">
+                                슬롯 1 (클릭해 비우기)
+                            </div>
+                            <span class="text-stone-500 font-bold">+</span>
+                            <div id="craft-slot-2" class="flex-1 h-14 bg-stone-900 border border-dashed border-stone-600 rounded-lg flex items-center justify-center text-xs text-stone-400 text-center px-1 cursor-pointer hover:border-yellow-500">
+                                슬롯 2 (클릭해 비우기)
+                            </div>
+                        </div>
+                        <button id="craft-btn" class="w-full py-2.5 bg-emerald-700 hover:bg-emerald-600 text-white font-bold rounded-lg text-sm shadow-lg transition">
+                            아이템 조합하기
+                        </button>
+                        <div id="craft-hint" class="text-[11px] text-stone-400 mt-2 leading-tight">
+                            * 힌트: 끊어진 전선과 부품, 혹은 찢어진 지도 조각들을 조합해 보세요.
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 탈출구 암호 및 장치 상호작용 모달 -->
+    <div id="keypad-modal" class="fixed inset-0 z-30 bg-black/85 backdrop-blur-md hidden items-center justify-center p-4">
+        <div class="bg-stone-900 border-2 border-red-900/80 rounded-xl max-w-md w-full p-6 shadow-2xl text-center">
+            <h2 class="text-2xl font-black text-red-500 tracking-wider mono">EXIT SECURITY TERMINAL</h2>
+            <p class="text-xs text-stone-400 mt-1">탈출구 제어 장치입니다. 전력을 복구하고 4자리 보안 암호를 입력하세요.</p>
+
+            <!-- 장치 상태 표시 -->
+            <div class="mt-4 bg-stone-950 p-3 rounded-lg border border-stone-800 text-left space-y-2 text-xs">
+                <div class="flex justify-between items-center">
+                    <span class="text-stone-400">1. 보조 전력 장치 (수리된 배선 킷):</span>
+                    <span id="exit-power-status" class="font-bold text-red-400">미연결 (필요)</span>
+                </div>
+                <div class="flex justify-between items-center">
+                    <span class="text-stone-400">2. 마스터 보안 카드키:</span>
+                    <span id="exit-key-status" class="font-bold text-red-400">미확인 (필요)</span>
+                </div>
+            </div>
+
+            <!-- 암호 디스플레이 -->
+            <div class="mt-4 bg-black border border-stone-700 py-3 px-4 rounded-lg">
+                <div id="keypad-display" class="text-3xl font-black tracking-[0.5em] text-emerald-400 mono">----</div>
+            </div>
+
+            <!-- 숫자 키패드 -->
+            <div class="grid grid-cols-3 gap-2 mt-4 mono">
+                <button class="kp-btn py-3 bg-stone-800 hover:bg-stone-700 rounded-lg text-lg font-bold" data-key="1">1</button>
+                <button class="kp-btn py-3 bg-stone-800 hover:bg-stone-700 rounded-lg text-lg font-bold" data-key="2">2</button>
+                <button class="kp-btn py-3 bg-stone-800 hover:bg-stone-700 rounded-lg text-lg font-bold" data-key="3">3</button>
+                <button class="kp-btn py-3 bg-stone-800 hover:bg-stone-700 rounded-lg text-lg font-bold" data-key="4">4</button>
+                <button class="kp-btn py-3 bg-stone-800 hover:bg-stone-700 rounded-lg text-lg font-bold" data-key="5">5</button>
+                <button class="kp-btn py-3 bg-stone-800 hover:bg-stone-700 rounded-lg text-lg font-bold" data-key="6">6</button>
+                <button class="kp-btn py-3 bg-stone-800 hover:bg-stone-700 rounded-lg text-lg font-bold" data-key="7">7</button>
+                <button class="kp-btn py-3 bg-stone-800 hover:bg-stone-700 rounded-lg text-lg font-bold" data-key="8">8</button>
+                <button class="kp-btn py-3 bg-stone-800 hover:bg-stone-700 rounded-lg text-lg font-bold" data-key="9">9</button>
+                <button id="kp-clear" class="py-3 bg-red-950 hover:bg-red-900 text-red-200 rounded-lg text-sm font-bold">지움</button>
+                <button class="kp-btn py-3 bg-stone-800 hover:bg-stone-700 rounded-lg text-lg font-bold" data-key="0">0</button>
+                <button id="kp-submit" class="py-3 bg-emerald-800 hover:bg-emerald-700 text-emerald-100 rounded-lg text-sm font-bold">탈출 시도</button>
+            </div>
+
+            <button id="close-keypad-btn" class="mt-4 w-full py-2 bg-stone-800 hover:bg-stone-700 text-stone-300 rounded-lg text-xs font-bold">
+                물러나기 [ESC]
+            </button>
+        </div>
+    </div>
+
+    <!-- 시작 화면 -->
+    <div id="start-screen" class="fixed inset-0 z-40 bg-black/90 flex flex-col items-center justify-center p-6 text-center">
+        <div class="max-w-xl w-full bg-stone-950/90 border border-yellow-700/50 p-8 rounded-2xl shadow-[0_0_60px_rgba(202,138,4,0.15)]">
+            <div class="text-xs font-bold tracking-[0.3em] text-yellow-500/80 uppercase mb-2 mono">LEVEL 0 // ENDLESS YELLOW HALLS</div>
+            <h1 class="text-4xl sm:text-5xl font-black text-yellow-100 tracking-tight mb-4">BACKROOMS:<br><span class="text-yellow-500">FIND THE EXIT</span></h1>
+            <p class="text-sm text-stone-300 leading-relaxed mb-6">
+                축축한 카펫 냄새와 끝없이 웅웅거리는 형광등 소리만 가득한 노란 미로에 갇혔습니다.<br>
+                어둠 속에 도사린 존재를 피해 방을 수색하고, 아이템을 조합해 탈출구를 여세요.<br>
+                <span class="text-red-400 font-bold">경고: 매 3분마다 공간에 기이한 이상 현상이 발생합니다.</span>
+            </p>
+            <div class="bg-stone-900/90 border border-stone-800 rounded-lg p-4 text-left text-xs text-stone-400 space-y-1.5 mb-6 mono">
+                <div>• <strong class="text-stone-200">WASD</strong> : 이동 / <strong class="text-stone-200">Shift</strong> : 달리기</div>
+                <div>• <strong class="text-stone-200">마우스 이동</strong> : 시점 회전 (클릭 시 화면 고정)</div>
+                <div>• <strong class="text-stone-200">F</strong> : 손전등 켜기/끄기 / <strong class="text-stone-200">E</strong> : 조사 및 줍기</div>
+                <div>• <strong class="text-stone-200">Tab</strong> : 인벤토리 및 아이템 조합 열기</div>
+            </div>
+            <button id="start-btn" class="w-full py-4 bg-yellow-600 hover:bg-yellow-500 text-black font-black text-lg rounded-xl shadow-lg transition transform hover:scale-[1.02] cursor-pointer">
+                백룸으로 진입하기 (START)
+            </button>
+        </div>
+    </div>
+
+    <!-- 일시정지 화면 -->
+    <div id="pause-screen" class="fixed inset-0 z-40 bg-black/85 backdrop-blur-sm hidden flex-col items-center justify-center p-6 text-center">
+        <div class="max-w-md w-full bg-stone-900 border border-stone-700 p-8 rounded-2xl shadow-2xl">
+            <h2 class="text-3xl font-black text-white mb-2">PAUSED</h2>
+            <p class="text-xs text-stone-400 mb-6">호흡을 가다듬으세요. 하지만 이곳은 안전하지 않습니다.</p>
+            <div class="space-y-3">
+                <button id="resume-btn" class="w-full py-3 bg-yellow-600 hover:bg-yellow-500 text-black font-bold rounded-xl transition">
+                    계속하기 (RESUME)
+                </button>
+                <button id="restart-pause-btn" class="w-full py-3 bg-stone-800 hover:bg-stone-700 text-stone-200 font-bold rounded-xl transition">
+                    새로운 맵으로 다시 시작
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- 게임 오버 화면 -->
+    <div id="gameover-screen" class="fixed inset-0 z-50 bg-red-950/95 hidden flex-col items-center justify-center p-6 text-center">
+        <div class="max-w-md w-full bg-black/90 border-2 border-red-600 p-8 rounded-2xl shadow-[0_0_80px_rgba(220,38,38,0.5)]">
+            <div class="text-red-500 font-bold tracking-widest text-xs mono mb-2">SIGNAL LOST</div>
+            <h2 class="text-4xl font-black text-red-500 mb-3">YOU WERE CAUGHT</h2>
+            <p class="text-sm text-stone-300 mb-6">어둠 속의 존재에게 붙잡혔습니다. 당신의 비명은 끝없는 노란 벽 너머로 사라집니다.</p>
+            <div class="bg-stone-900 p-4 rounded-lg mb-6 text-sm mono text-stone-300">
+                생존 시간: <span id="gameover-time" class="text-white font-bold">00:00</span>
+            </div>
+            <button id="restart-gameover-btn" class="w-full py-3.5 bg-red-600 hover:bg-red-500 text-white font-black rounded-xl transition">
+                다시 도전하기
+            </button>
+        </div>
+    </div>
+
+    <!-- 클리어 화면 -->
+    <div id="victory-screen" class="fixed inset-0 z-50 bg-emerald-950/95 hidden flex-col items-center justify-center p-6 text-center">
+        <div class="max-w-md w-full bg-black/90 border-2 border-emerald-500 p-8 rounded-2xl shadow-[0_0_80px_rgba(16,185,129,0.4)]">
+            <div class="text-emerald-400 font-bold tracking-widest text-xs mono mb-2">ESCAPED LEVEL 0</div>
+            <h2 class="text-4xl font-black text-emerald-400 mb-3">SURVIVED!</h2>
+            <p class="text-sm text-stone-300 mb-6">보안 장치를 해제하고 무사히 백룸의 출구를 통해 현실로 돌아왔습니다.</p>
+            <div class="bg-stone-900 p-4 rounded-lg mb-6 space-y-1 text-sm mono text-stone-300">
+                <div>최종 생존 시간: <span id="victory-time" class="text-emerald-300 font-bold">00:00</span></div>
+                <div>발생한 이상 현상: <span id="victory-anomalies" class="text-yellow-300 font-bold">0회</span></div>
+            </div>
+            <button id="restart-victory-btn" class="w-full py-3.5 bg-emerald-600 hover:bg-emerald-500 text-white font-black rounded-xl transition">
+                새로운 백룸 탐색하기
+            </button>
+        </div>
+    </div>
+
+    <script>
+        /**
+         * BACKROOMS: FIND THE EXIT
+         * 1인칭 3D 공포 생존 및 탈출 게임 (Three.js + Web Audio API)
+         */
+
+        // ==========================================
+        // 1. 절차적 사운드 엔진 (Web Audio API)
+        // ==========================================
+        class HorrorAudioEngine {
+            constructor() {
+                this.ctx = null;
+                this.humOsc = null;
+                this.humGain = null;
+                this.chaseGain = null;
+                this.isMuted = false;
+                this.stepTimer = 0;
+                this.heartbeatTimer = 0;
+            }
+
+            init() {
+                if (this.ctx) return;
+                const AudioContext = window.AudioContext || window.webkitAudioContext;
+                this.ctx = new AudioContext();
+
+                // 백룸 특유의 형광등 60Hz/120Hz 험(Hum) 노이즈 생성
+                this.humOsc = this.ctx.createOscillator();
+                const humOsc2 = this.ctx.createOscillator();
+                this.humGain = this.ctx.createGain();
+
+                this.humOsc.type = 'sawtooth';
+                this.humOsc.frequency.value = 60;
+                humOsc2.type = 'sine';
+                humOsc2.frequency.value = 120;
+
+                const filter = this.ctx.createBiquadFilter();
+                filter.type = 'lowpass';
+                filter.frequency.value = 180;
+
+                this.humGain.gain.value = 0.045;
+
+                this.humOsc.connect(filter);
+                humOsc2.connect(filter);
+                filter.connect(this.humGain);
+                this.humGain.connect(this.ctx.destination);
+
+                this.humOsc.start();
+                humOsc2.start();
+            }
+
+            resume() {
+                if (this.ctx && this.ctx.state === 'suspended') {
+                    this.ctx.resume();
+                }
+            }
+
+            setHumVolume(vol) {
+                if (!this.humGain || !this.ctx) return;
+                this.humGain.gain.setTargetAtTime(vol, this.ctx.currentTime, 0.1);
+            }
+
+            playFootstep(isRunning) {
+                if (!this.ctx) return;
+                const osc = this.ctx.createOscillator();
+                const gain = this.ctx.createGain();
+                osc.type = 'triangle';
+                osc.frequency.setValueAtTime(isRunning ? 95 : 75, this.ctx.currentTime);
+                osc.frequency.exponentialRampToValueAtTime(30, this.ctx.currentTime + 0.09);
+
+                gain.gain.setValueAtTime(isRunning ? 0.14 : 0.07, this.ctx.currentTime);
+                gain.gain.exponentialRampToValueAtTime(0.001, this.ctx.currentTime + 0.1);
+
+                osc.connect(gain);
+                gain.connect(this.ctx.destination);
+                osc.start();
+                osc.stop(this.ctx.currentTime + 0.1);
+            }
+
+            playPickup() {
+                if (!this.ctx) return;
+                const osc = this.ctx.createOscillator();
+                const gain = this.ctx.createGain();
+                osc.type = 'sine';
+                osc.frequency.setValueAtTime(440, this.ctx.currentTime);
+                osc.frequency.exponentialRampToValueAtTime(880, this.ctx.currentTime + 0.15);
+
+                gain.gain.setValueAtTime(0.15, this.ctx.currentTime);
+                gain.gain.exponentialRampToValueAtTime(0.001, this.ctx.currentTime + 0.16);
+
+                osc.connect(gain);
+                gain.connect(this.ctx.destination);
+                osc.start();
+                osc.stop(this.ctx.currentTime + 0.16);
+            }
+
+            playAnomalySound() {
+                if (!this.ctx) return;
+                // 불협화음 저음 + 기괴한 노이즈 스윕
+                const now = this.ctx.currentTime;
+                [55, 58.5, 113].forEach(freq => {
+                    const osc = this.ctx.createOscillator();
+                    const gain = this.ctx.createGain();
+                    osc.type = 'sawtooth';
+                    osc.frequency.setValueAtTime(freq, now);
+                    osc.frequency.linearRampToValueAtTime(freq * 0.7, now + 2.5);
+
+                    gain.gain.setValueAtTime(0.001, now);
+                    gain.gain.linearRampToValueAtTime(0.12, now + 0.3);
+                    gain.gain.exponentialRampToValueAtTime(0.001, now + 2.8);
+
+                    osc.connect(gain);
+                    gain.connect(this.ctx.destination);
+                    osc.start(now);
+                    osc.stop(now + 2.8);
+                });
+            }
+
+            playMonsterScreech() {
+                if (!this.ctx) return;
+                const now = this.ctx.currentTime;
+                const osc = this.ctx.createOscillator();
+                const mod = this.ctx.createOscillator();
+                const modGain = this.ctx.createGain();
+                const gain = this.ctx.createGain();
+
+                osc.type = 'sawtooth';
+                osc.frequency.setValueAtTime(320, now);
+                osc.frequency.exponentialRampToValueAtTime(90, now + 1.2);
+
+                mod.type = 'square';
+                mod.frequency.value = 38;
+                modGain.gain.value = 120;
+
+                mod.connect(modGain);
+                modGain.connect(osc.frequency);
+
+                gain.gain.setValueAtTime(0.22, now);
+                gain.gain.exponentialRampToValueAtTime(0.001, now + 1.3);
+
+                osc.connect(gain);
+                gain.connect(this.ctx.destination);
+                osc.start(now);
+                mod.start(now);
+                osc.stop(now + 1.3);
+                mod.stop(now + 1.3);
+            }
+
+            playHeartbeat(intensity) {
+                if (!this.ctx || intensity <= 0.05) return;
+                const now = this.ctx.currentTime;
+                const osc = this.ctx.createOscillator();
+                const gain = this.ctx.createGain();
+                osc.type = 'sine';
+                osc.frequency.setValueAtTime(65, now);
+                osc.frequency.exponentialRampToValueAtTime(35, now + 0.15);
+
+                gain.gain.setValueAtTime(Math.min(0.35, intensity * 0.35), now);
+                gain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+
+                osc.connect(gain);
+                gain.connect(this.ctx.destination);
+                osc.start(now);
+                osc.stop(now + 0.18);
+            }
+        }
+
+        // ==========================================
+        // 2. 절차적 텍스처 생성기 (백룸 벽지/카펫/천장)
+        // ==========================================
+        function createBackroomsTextures() {
+            // 노란색 패턴 벽지
+            const wallCanvas = document.createElement('canvas');
+            wallCanvas.width = 256;
+            wallCanvas.height = 256;
+            const wCtx = wallCanvas.getContext('2d');
+            wCtx.fillStyle = '#c8b458';
+            wCtx.fillRect(0, 0, 256, 256);
+
+            // 미세한 얼룩 및 세로 줄무늬 패턴
+            wCtx.fillStyle = 'rgba(130, 110, 35, 0.22)';
+            for (let x = 0; x < 256; x += 32) {
+                wCtx.fillRect(x, 0, 6, 256);
+                for (let y = 0; y < 256; y += 32) {
+                    wCtx.beginPath();
+                    wCtx.arc(x + 16, y + 16, 4, 0, Math.PI * 2);
+                    wCtx.fill();
+                }
+            }
+            // 하단 걸레받이(몰딩)
+            wCtx.fillStyle = '#5c4d26';
+            wCtx.fillRect(0, 236, 256, 20);
+
+            const wallTex = new THREE.CanvasTexture(wallCanvas);
+            wallTex.wrapS = THREE.RepeatWrapping;
+            wallTex.wrapT = THREE.RepeatWrapping;
+
+            // 축축한 카펫 바닥 텍스처
+            const floorCanvas = document.createElement('canvas');
+            floorCanvas.width = 256;
+            floorCanvas.height = 256;
+            const fCtx = floorCanvas.getContext('2d');
+            fCtx.fillStyle = '#8c7a3e';
+            fCtx.fillRect(0, 0, 256, 256);
+            for (let i = 0; i < 4000; i++) {
+                fCtx.fillStyle = Math.random() > 0.5 ? 'rgba(60,50,20,0.25)' : 'rgba(170,150,80,0.2)';
+                fCtx.fillRect(Math.random() * 256, Math.random() * 256, 2, 2);
+            }
+            const floorTex = new THREE.CanvasTexture(floorCanvas);
+            floorTex.wrapS = THREE.RepeatWrapping;
+            floorTex.wrapT = THREE.RepeatWrapping;
+            floorTex.repeat.set(24, 24);
+
+            // 사무실 천장 타일 텍스처
+            const ceilCanvas = document.createElement('canvas');
+            ceilCanvas.width = 256;
+            ceilCanvas.height = 256;
+            const cCtx = ceilCanvas.getContext('2d');
+            cCtx.fillStyle = '#b5a878';
+            cCtx.fillRect(0, 0, 256, 256);
+            cCtx.strokeStyle = '#6e6544';
+            cCtx.lineWidth = 4;
+            cCtx.strokeRect(0, 0, 128, 128);
+            cCtx.strokeRect(128, 0, 128, 128);
+            cCtx.strokeRect(0, 128, 128, 128);
+            cCtx.strokeRect(128, 128, 128, 128);
+            const ceilTex = new THREE.CanvasTexture(ceilCanvas);
+            ceilTex.wrapS = THREE.RepeatWrapping;
+            ceilTex.wrapT = THREE.RepeatWrapping;
+            ceilTex.repeat.set(24, 24);
+
+            return { wallTex, floorTex, ceilTex };
+        }
+
+        // ==========================================
+        // 3. 게임 데이터 및 아이템 정의
+        // ==========================================
+        const ITEM_DB = {
+            wire_cut: {
+                id: 'wire_cut',
+                name: '끊어진 고압 전선',
+                type: '재료',
+                icon: '⚡',
+                desc: '탈출구 제어 패널에서 뜯겨 나온 전선입니다. 절연 테이프나 접속 단자와 조합하면 수리할 수 있을 것 같습니다.'
+            },
+            fuse_part: {
+                id: 'fuse_part',
+                name: '보조 퓨즈 및 테이프',
+                type: '재료',
+                icon: '🔌',
+                desc: '책상 서랍에서 발견한 퓨즈와 절연 테이프입니다. 끊어진 전선과 조합할 수 있습니다.'
+            },
+            repaired_wire: {
+                id: 'repaired_wire',
+                name: '수리된 배선 킷',
+                type: '핵심 증거 / 장치',
+                icon: '🛠️',
+                isEvidence: true,
+                desc: '완벽하게 복구된 전력 공급 배선입니다. 탈출구 제어 장치에 전력을 공급할 수 있습니다.'
+            },
+            map_left: {
+                id: 'map_left',
+                name: '찢어진 지도 조각 (좌)',
+                type: '단서',
+                icon: '🗺️',
+                desc: '백룸 구역의 왼쪽 도면입니다. 오른쪽 조각과 합치면 숨겨진 암호의 일부가 드러납니다.'
+            },
+            map_right: {
+                id: 'map_right',
+                name: '찢어진 지도 조각 (우)',
+                type: '단서',
+                icon: '🧩',
+                desc: '백룸 구역의 오른쪽 도면입니다. 왼쪽 조각과 조합하여 전체 도면을 복원하세요.'
+            },
+            full_map: {
+                id: 'full_map',
+                name: '복원된 백룸 도면',
+                type: '핵심 증거 / 단서',
+                icon: '📜',
+                isEvidence: true,
+                desc: '' // 동적으로 암호 앞 2자리 삽입
+            },
+            cipher_note: {
+                id: 'cipher_note',
+                name: '피 묻은 암호 쪽지',
+                type: '단서',
+                icon: '📝',
+                desc: '' // 동적으로 암호 뒤 2자리 삽입
+            },
+            master_key: {
+                id: 'master_key',
+                name: '마스터 보안 카드키',
+                type: '핵심 증거 / 열쇠',
+                icon: '💳',
+                isEvidence: true,
+                desc: '관리자 구역 금고에서 발견한 최고 등급 보안 카드키입니다. 탈출구 인증에 반드시 필요합니다.'
+            },
+            battery: {
+                id: 'battery',
+                name: '고용량 알카라인 배터리',
+                type: '소모품',
+                icon: '🔋',
+                usable: true,
+                desc: '손전등 배터리를 65% 충전합니다. 인벤토리에서 [사용하기]를 눌러 충전하세요.'
+            }
+        };
+
+        // ==========================================
+        // 4. 메인 게임 클래스
+        // ==========================================
+        class BackroomsGame {
+            constructor() {
+                this.audio = new HorrorAudioEngine();
+                this.scene = null;
+                this.camera = null;
+                this.renderer = null;
+
+                // 게임 상태
+                this.state = 'START'; // START, PLAYING, PAUSED, INVENTORY, KEYPAD, GAMEOVER, VICTORY
+                this.survivalTime = 0;
+                this.anomalyTimer = 180; // 3분(180초) 주기
+                this.anomalyCount = 0;
+                this.isAnomalyActive = false;
+
+                // 맵 설정 (그리드 기반 랜덤 미로)
+                this.GRID_SIZE = 13;
+                this.CELL_SIZE = 6;
+                this.WALL_HEIGHT = 4.2;
+                this.grid = [];
+                this.colliders = []; // 벽 및 가구 AABB 충돌 박스
+                this.lights = []; // 천장 형광등 객체들
+                this.interactables = []; // 상호작용 오브젝트(아이템, 서랍, 탈출구)
+
+                // 플레이어 상태
+                this.player = {
+                    pos: new THREE.Vector3(0, 1.7, 0),
+                    vel: new THREE.Vector3(),
+                    yaw: 0,
+                    pitch: 0,
+                    speed: 4.2,
+                    runSpeed: 7.4,
+                    stamina: 100,
+                    battery: 100,
+                    flashlightOn: true,
+                    radius: 0.45
+                };
+
+                // 입력 상태
+                this.keys = {};
+                this.inventory = [];
+                this.selectedItemIdx = null;
+                this.craftSlots = [null, null];
+
+                // 탈출 암호 및 진행도
+                this.escapeCode = '0000';
+                this.inputCode = '';
+                this.exitDoorPos = new THREE.Vector3();
+
+                // 괴물 AI
+                this.monster = {
+                    mesh: null,
+                    pos: new THREE.Vector3(0, 0, 0),
+                    speed: 3.3,
+                    chaseSpeed: 5.5,
+                    state: 'PATROL', // PATROL, CHASE
+                    targetPos: new THREE.Vector3(),
+                    active: true,
+                    aggroBonus: 0
+                };
+
+                this.clock = new THREE.Clock();
+                this.raycaster = new THREE.Raycaster();
+                this.currentTarget = null;
+
+                this.initThree();
+                this.bindEvents();
+            }
+
+            initThree() {
+                const container = document.getElementById('game-container');
+                this.scene = new THREE.Scene();
+                this.scene.background = new THREE.Color(0x0a0905);
+                this.scene.fog = new THREE.FogExp2(0x141108, 0.068);
+
+                this.camera = new THREE.PerspectiveCamera(72, window.innerWidth / window.innerHeight, 0.1, 60);
+                this.renderer = new THREE.WebGLRenderer({ antialias: true });
+                this.renderer.setSize(window.innerWidth, window.innerHeight);
+                this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+                container.appendChild(this.renderer.domElement);
+
+                // 플레이어 손전등 (SpotLight)
+                this.flashlight = new THREE.SpotLight(0xfff5d6, 2.2, 26, Math.PI / 4.2, 0.45, 1.2);
+                this.flashlight.position.set(0, 0, 0);
+                this.flashlightTarget = new THREE.Object3D();
+                this.flashlightTarget.position.set(0, 0, -1);
+                this.camera.add(this.flashlight);
+                this.camera.add(this.flashlightTarget);
+                this.flashlight.target = this.flashlightTarget;
+
+                // 미세한 주변광
+                this.ambientLight = new THREE.AmbientLight(0x3a3219, 0.55);
+                this.scene.add(this.ambientLight);
+                this.scene.add(this.camera);
+
+                window.addEventListener('resize', () => {
+                    this.camera.aspect = window.innerWidth / window.innerHeight;
+                    this.camera.updateProjectionMatrix();
+                    this.renderer.setSize(window.innerWidth, window.innerHeight);
+                });
+            }
+
+            // ==========================================
+            // 5. 랜덤 백룸 미로 & 가구/아이템 배치
+            // ==========================================
+            generateWorld() {
+                // 기존 오브젝트 정리
+                while (this.scene.children.length > 0) {
+                    this.scene.remove(this.scene.children[0]);
+                }
+                this.scene.add(this.ambientLight);
+                this.scene.add(this.camera);
+
+                this.colliders = [];
+                this.lights = [];
+                this.interactables = [];
+                this.inventory = [];
+                this.craftSlots = [null, null];
+                this.selectedItemIdx = null;
+                this.inputCode = '';
+
+                // 4자리 랜덤 탈출 암호 생성
+                const p1 = String(Math.floor(10 + Math.random() * 89));
+                const p2 = String(Math.floor(10 + Math.random() * 89));
+                this.escapeCode = p1 + p2;
+                ITEM_DB.full_map.desc = `두 지도 조각을 합쳐 완성한 백룸 도면입니다. 구석에 붉은 펜으로 탈출구 암호의 앞 두 자리 [ ${p1} ] 이(가) 적혀 있습니다.`;
+                ITEM_DB.cipher_note.desc = `누군가 급히 남긴 혈서 메모입니다. "출구 보안 장치의 뒤 두 자리는 [ ${p2} ] 이다... 그놈이 다가온다..."`;
+
+                const { wallTex, floorTex, ceilTex } = createBackroomsTextures();
+                const mapTotalSize = this.GRID_SIZE * this.CELL_SIZE;
+
+                // 바닥 & 천장
+                const floorGeo = new THREE.PlaneGeometry(mapTotalSize, mapTotalSize);
+                const floorMat = new THREE.MeshStandardMaterial({ map: floorTex, roughness: 0.9 });
+                const floor = new THREE.Mesh(floorGeo, floorMat);
+                floor.rotation.x = -Math.PI / 2;
+                floor.position.set(mapTotalSize / 2 - this.CELL_SIZE / 2, 0, mapTotalSize / 2 - this.CELL_SIZE / 2);
+                this.scene.add(floor);
+
+                const ceilMat = new THREE.MeshStandardMaterial({ map: ceilTex, roughness: 0.85 });
+                const ceil = new THREE.Mesh(floorGeo, ceilMat);
+                ceil.rotation.x = Math.PI / 2;
+                ceil.position.set(mapTotalSize / 2 - this.CELL_SIZE / 2, this.WALL_HEIGHT, mapTotalSize / 2 - this.CELL_SIZE / 2);
+                this.scene.add(ceil);
+
+                // 그리드 초기화 (1: 벽, 0: 빈 공간/방)
+                this.grid = Array.from({ length: this.GRID_SIZE }, () => Array(this.GRID_SIZE).fill(1));
+
+                // DFS 미로 생성 + 넓은 방(Room) 뚫기
+                const carve = (x, z) => {
+                    this.grid[z][x] = 0;
+                    const dirs = [[0, -2], [2, 0], [0, 2], [-2, 0]].sort(() => Math.random() - 0.5);
+                    for (const [dx, dz] of dirs) {
+                        const nx = x + dx, nz = z + dz;
+                        if (nx > 0 && nx < this.GRID_SIZE - 1 && nz > 0 && nz < this.GRID_SIZE - 1 && this.grid[nz][nx] === 1) {
+                            this.grid[z + dz / 2][x + dx / 2] = 0;
+                            carve(nx, nz);
+                        }
+                    }
+                };
+                carve(1, 1);
+
+                // 백룸 특유의 개방형 방 구역 추가 생성
+                for (let i = 0; i < 5; i++) {
+                    const rx = 2 + Math.floor(Math.random() * (this.GRID_SIZE - 4));
+                    const rz = 2 + Math.floor(Math.random() * (this.GRID_SIZE - 4));
+                    this.grid[rz][rx] = 0;
+                    this.grid[rz][rx + 1] = 0;
+                    this.grid[rz + 1][rx] = 0;
+                }
+
+                // 벽 메쉬 및 형광등 생성
+                const wallGeo = new THREE.BoxGeometry(this.CELL_SIZE, this.WALL_HEIGHT, this.CELL_SIZE);
+                const wallMat = new THREE.MeshStandardMaterial({ map: wallTex, roughness: 0.8 });
+                const lightPanelGeo = new THREE.BoxGeometry(1.6, 0.1, 0.8);
+
+                const emptyCells = [];
+
+                for (let z = 0; z < this.GRID_SIZE; z++) {
+                    for (let x = 0; x < this.GRID_SIZE; x++) {
+                        const wx = x * this.CELL_SIZE;
+                        const wz = z * this.CELL_SIZE;
+
+                        if (this.grid[z][x] === 1) {
+                            const wall = new THREE.Mesh(wallGeo, wallMat);
+                            wall.position.set(wx, this.WALL_HEIGHT / 2, wz);
+                            this.scene.add(wall);
+
+                            this.colliders.push({
+                                minX: wx - this.CELL_SIZE / 2,
+                                maxX: wx + this.CELL_SIZE / 2,
+                                minZ: wz - this.CELL_SIZE / 2,
+                                maxZ: wz + this.CELL_SIZE / 2
+                            });
+                        } else {
+                            emptyCells.push({ x, z, wx, wz });
+
+                            // 일정 간격으로 천장 형광등 배치 (일부는 깜빡이거나 고장남)
+                            if ((x + z) % 2 === 0) {
+                                const isBroken = Math.random() < 0.18;
+                                const isFlicker = !isBroken && Math.random() < 0.28;
+
+                                const panelMat = new THREE.MeshBasicMaterial({
+                                    color: isBroken ? 0x22221a : 0xfff8d6
+                                });
+                                const panel = new THREE.Mesh(lightPanelGeo, panelMat);
+                                panel.position.set(wx, this.WALL_HEIGHT - 0.05, wz);
+                                this.scene.add(panel);
+
+                                if (!isBroken) {
+                                    const pLight = new THREE.PointLight(0xfff2c2, 0.85, 11, 1.5);
+                                    pLight.position.set(wx, this.WALL_HEIGHT - 0.4, wz);
+                                    this.scene.add(pLight);
+                                    this.lights.push({
+                                        light: pLight,
+                                        panel: panelMat,
+                                        baseIntensity: 0.85,
+                                        flicker: isFlicker,
+                                        phase: Math.random() * 10
+                                    });
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 플레이어 시작 위치 설정 (1,1)
+                this.player.pos.set(1 * this.CELL_SIZE, 1.7, 1 * this.CELL_SIZE);
+                this.player.yaw = 0;
+                this.player.pitch = 0;
+                this.player.stamina = 100;
+                this.player.battery = 100;
+                this.player.flashlightOn = true;
+
+                // 시작 지점에서 가장 먼 곳을 탈출구로 설정
+                emptyCells.sort((a, b) => {
+                    const da = Math.hypot(a.x - 1, a.z - 1);
+                    const db = Math.hypot(b.x - 1, b.z - 1);
+                    return db - da;
+                });
+
+                const exitCell = emptyCells[0];
+                this.createExitDoor(exitCell.wx, exitCell.wz);
+
+                // 괴물 시작 위치 (중간 이후 먼 구역)
+                const monsterCell = emptyCells[Math.min(4, emptyCells.length - 1)];
+                this.createMonster(monsterCell.wx, monsterCell.wz);
+
+                // 나머지 빈 방들에 가구(책상, 상자, 서랍) 및 핵심 아이템 배치
+                const availableCells = emptyCells.slice(2).filter(c => !(c.x === 1 && c.z === 1));
+                availableCells.sort(() => Math.random() - 0.5);
+
+                const requiredItems = [
+                    'wire_cut',
+                    'fuse_part',
+                    'map_left',
+                    'map_right',
+                    'cipher_note',
+                    'master_key',
+                    'battery',
+                    'battery',
+                    'battery'
+                ];
+
+                requiredItems.forEach((itemId, idx) => {
+                    const cell = availableCells[idx % availableCells.length];
+                    const offsetX = (Math.random() - 0.5) * 2.2;
+                    const offsetZ = (Math.random() - 0.5) * 2.2;
+                    this.spawnFurnitureWithItem(cell.wx + offsetX, cell.wz + offsetZ, itemId);
+                });
+
+                // 추가 분위기용 빈 가구(책상/상자) 배치
+                for (let i = requiredItems.length; i < Math.min(availableCells.length, requiredItems.length + 12); i++) {
+                    const cell = availableCells[i];
+                    this.spawnFurnitureWithItem(cell.wx, cell.wz, null);
+                }
+
+                this.updateHUD();
+            }
+
+            createExitDoor(wx, wz) {
+                this.exitDoorPos.set(wx, 1.5, wz);
+                const group = new THREE.Group();
+                group.position.set(wx, 0, wz);
+
+                // 금속 탈출문 프레임
+                const frameGeo = new THREE.BoxGeometry(2.2, 3.2, 0.4);
+                const frameMat = new THREE.MeshStandardMaterial({ color: 0x2b2d2f, metalness: 0.7, roughness: 0.4 });
+                const doorMesh = new THREE.Mesh(frameGeo, frameMat);
+                doorMesh.position.y = 1.6;
+                group.add(doorMesh);
+
+                // 붉은색 EXIT 네온 사인
+                const signGeo = new THREE.BoxGeometry(1.2, 0.35, 0.45);
+                const signMat = new THREE.MeshBasicMaterial({ color: 0xff2222 });
+                const signMesh = new THREE.Mesh(signGeo, signMat);
+                signMesh.position.set(0, 3.45, 0);
+                group.add(signMesh);
+
+                // 키패드 단말기
+                const padGeo = new THREE.BoxGeometry(0.4, 0.5, 0.5);
+                const padMat = new THREE.MeshStandardMaterial({ color: 0x111827, emissive: 0x064e3b });
+                const padMesh = new THREE.Mesh(padGeo, padMat);
+                padMesh.position.set(1.3, 1.4, 0);
+                group.add(padMesh);
+
+                // 탈출구 주변 붉은 조명
+                const exitLight = new THREE.PointLight(0xff3333, 1.2, 8);
+                exitLight.position.set(0, 3.2, 0.8);
+                group.add(exitLight);
+
+                this.scene.add(group);
+
+                // 상호작용 등록
+                doorMesh.userData = { type: 'EXIT_DOOR', prompt: '[E] 탈출구 보안 장치 조작' };
+                padMesh.userData = { type: 'EXIT_DOOR', prompt: '[E] 탈출구 보안 장치 조작' };
+                this.interactables.push(doorMesh, padMesh);
+            }
+
+            spawnFurnitureWithItem(wx, wz, itemId) {
+                const isDesk = Math.random() > 0.45;
+                const woodMat = new THREE.MeshStandardMaterial({ color: 0x4a3723, roughness: 0.85 });
+
+                if (isDesk) {
+                    // 책상 생성
+                    const desk = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.85, 0.9), woodMat);
+                    desk.position.set(wx, 0.425, wz);
+                    this.scene.add(desk);
+
+                    this.colliders.push({
+                        minX: wx - 0.8, maxX: wx + 0.8,
+                        minZ: wz - 0.45, maxZ: wz + 0.45
+                    });
+
+                    if (itemId) {
+                        this.createItemMesh(wx, 0.95, wz, itemId);
+                    } else {
+                        desk.userData = { type: 'EMPTY_PROP', prompt: '[E] 낡은 책상 서랍 조사' };
+                        this.interactables.push(desk);
+                    }
+                } else {
+                    // 보관 상자 생성
+                    const crate = new THREE.Mesh(new THREE.BoxGeometry(1.0, 1.0, 1.0), woodMat);
+                    crate.position.set(wx, 0.5, wz);
+                    this.scene.add(crate);
+
+                    this.colliders.push({
+                        minX: wx - 0.5, maxX: wx + 0.5,
+                        minZ: wz - 0.5, maxZ: wz + 0.5
+                    });
+
+                    if (itemId) {
+                        this.createItemMesh(wx, 1.12, wz, itemId);
+                    } else {
+                        crate.userData = { type: 'EMPTY_PROP', prompt: '[E] 나무 상자 조사' };
+                        this.interactables.push(crate);
+                    }
+                }
+            }
+
+            createItemMesh(x, y, z, itemId) {
+                const itemInfo = ITEM_DB[itemId];
+                const geo = new THREE.BoxGeometry(0.32, 0.22, 0.32);
+                const mat = new THREE.MeshStandardMaterial({
+                    color: itemId === 'battery' ? 0x10b981 : 0xfbbf24,
+                    emissive: itemId === 'battery' ? 0x065f46 : 0x78350f,
+                    emissiveIntensity: 0.6
+                });
+                const mesh = new THREE.Mesh(geo, mat);
+                mesh.position.set(x, y, z);
+                mesh.userData = {
+                    type: 'ITEM',
+                    itemId: itemId,
+                    prompt: `[E] ${itemInfo.name} 줍기`
+                };
+                this.scene.add(mesh);
+                this.interactables.push(mesh);
+            }
+
+            // ==========================================
+            // 6. 공포 괴물 엔티티 및 AI 추적 로직
+            // ==========================================
+            createMonster(wx, wz) {
+                const group = new THREE.Group();
+                group.position.set(wx, 0, wz);
+
+                // 기괴하게 길쭉한 검은 실루엣 엔티티
+                const bodyMat = new THREE.MeshStandardMaterial({ color: 0x080808, roughness: 0.3 });
+                const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.16, 2.3, 8), bodyMat);
+                torso.position.y = 1.45;
+                group.add(torso);
+
+                const head = new THREE.Mesh(new THREE.SphereGeometry(0.24, 10, 10), bodyMat);
+                head.scale.set(0.85, 1.35, 0.9);
+                head.position.y = 2.8;
+                group.add(head);
+
+                // 어둠 속에서 빛나는 두 눈
+                const eyeMat = new THREE.MeshBasicMaterial({ color: 0xffdddd });
+                const leftEye = new THREE.Mesh(new THREE.SphereGeometry(0.035, 6, 6), eyeMat);
+                leftEye.position.set(-0.08, 2.85, 0.2);
+                const rightEye = new THREE.Mesh(new THREE.SphereGeometry(0.035, 6, 6), eyeMat);
+                rightEye.position.set(0.08, 2.85, 0.2);
+                group.add(leftEye, rightEye);
+
+                // 긴 팔
+                const armGeo = new THREE.CylinderGeometry(0.05, 0.03, 1.9, 6);
+                const leftArm = new THREE.Mesh(armGeo, bodyMat);
+                leftArm.position.set(-0.32, 1.3, 0.1);
+                leftArm.rotation.z = 0.12;
+                const rightArm = new THREE.Mesh(armGeo, bodyMat);
+                rightArm.position.set(0.32, 1.3, 0.1);
+                rightArm.rotation.z = -0.12;
+                group.add(leftArm, rightArm);
+
+                this.scene.add(group);
+                this.monster.mesh = group;
+                this.monster.pos.copy(group.position);
+                this.monster.state = 'PATROL';
+                this.monster.aggroBonus = 0;
+                this.pickNewPatrolPoint();
+            }
+
+            pickNewPatrolPoint() {
+                for (let tries = 0; tries < 30; tries++) {
+                    const gx = 1 + Math.floor(Math.random() * (this.GRID_SIZE - 2));
+                    const gz = 1 + Math.floor(Math.random() * (this.GRID_SIZE - 2));
+                    if (this.grid[gz][gx] === 0) {
+                        this.monster.targetPos.set(gx * this.CELL_SIZE, 0, gz * this.CELL_SIZE);
+                        return;
+                    }
+                }
+            }
+
+            hasLineOfSight(posA, posB) {
+                const dir = new THREE.Vector3().subVectors(posB, posA);
+                const dist = dir.length();
+                dir.normalize();
+                const steps = Math.floor(dist / 0.6);
+                for (let i = 1; i < steps; i++) {
+                    const check = new THREE.Vector3().copy(posA).addScaledVector(dir, i * 0.6);
+                    const gx = Math.round(check.x / this.CELL_SIZE);
+                    const gz = Math.round(check.z / this.CELL_SIZE);
+                    if (gx >= 0 && gx < this.GRID_SIZE && gz >= 0 && gz < this.GRID_SIZE) {
+                        if (this.grid[gz][gx] === 1) return false;
+                    }
+                }
+                return true;
+            }
+
+            updateMonster(dt) {
+                if (!this.monster.mesh) return;
+
+                const distToPlayer = this.monster.pos.distanceTo(this.player.pos);
+                const detectRange = (this.player.flashlightOn ? 15 : 9) + this.monster.aggroBonus;
+                const canSee = distToPlayer < detectRange && this.hasLineOfSight(this.monster.pos, this.player.pos);
+
+                if (canSee) {
+                    if (this.monster.state !== 'CHASE') {
+                        this.monster.state = 'CHASE';
+                        this.audio.playMonsterScreech();
+                        this.showToast('무언가가 당신을 발견했습니다! 도망치세요!');
+                    }
+                    this.monster.targetPos.copy(this.player.pos);
+                } else if (this.monster.state === 'CHASE' && distToPlayer > detectRange + 5) {
+                    this.monster.state = 'PATROL';
+                    this.pickNewPatrolPoint();
+                }
+
+                // 이동 목표 설정
+                const target = this.monster.state === 'CHASE' ? this.player.pos : this.monster.targetPos;
+                const moveDir = new THREE.Vector3(target.x - this.monster.pos.x, 0, target.z - this.monster.pos.z);
+                const distToTarget = moveDir.length();
+
+                if (distToTarget < 1.0 && this.monster.state === 'PATROL') {
+                    this.pickNewPatrolPoint();
+                } else if (distToTarget > 0.1) {
+                    moveDir.normalize();
+                    const spd = (this.monster.state === 'CHASE' ? this.monster.chaseSpeed : this.monster.speed) + this.monster.aggroBonus * 0.15;
+
+                    // 간단한 벽 회피 슬라이딩
+                    const nextX = this.monster.pos.x + moveDir.x * spd * dt;
+                    const nextZ = this.monster.pos.z + moveDir.z * spd * dt;
+
+                    if (!this.checkWallOnly(nextX, this.monster.pos.z, 0.4)) {
+                        this.monster.pos.x = nextX;
+                    } else {
+                        this.pickNewPatrolPoint();
+                    }
+
+                    if (!this.checkWallOnly(this.monster.pos.x, nextZ, 0.4)) {
+                        this.monster.pos.z = nextZ;
+                    } else {
+                        this.pickNewPatrolPoint();
+                    }
+
+                    // 괴물 회전 및 기괴한 흔들림 애니메이션
+                    const targetAngle = Math.atan2(moveDir.x, moveDir.z);
+                    this.monster.mesh.rotation.y = targetAngle;
+                    this.monster.mesh.position.set(
+                        this.monster.pos.x,
+                        Math.sin(this.survivalTime * 12) * 0.06,
+                        this.monster.pos.z
+                    );
+                }
+
+                // 거리에 따른 공포 시각 효과 및 심장박동 사운드
+                const fxOverlay = document.getElementById('fx-overlay');
+                if (distToPlayer < 14) {
+                    const dangerRatio = 1 - (distToPlayer / 14);
+                    fxOverlay.classList.add('danger-pulse');
+                    this.audio.heartbeatTimer -= dt;
+                    if (this.audio.heartbeatTimer <= 0) {
+                        this.audio.playHeartbeat(dangerRatio);
+                        this.audio.heartbeatTimer = Math.max(0.28, 0.9 - dangerRatio * 0.6);
+                    }
+                } else {
+                    fxOverlay.classList.remove('danger-pulse');
+                }
+
+                // 플레이어 포획 판정
+                if (distToPlayer < 1.15) {
+                    this.triggerGameOver();
+                }
+            }
+
+            checkWallOnly(x, z, radius) {
+                const gx = Math.round(x / this.CELL_SIZE);
+                const gz = Math.round(z / this.CELL_SIZE);
+                if (gx < 0 || gx >= this.GRID_SIZE || gz < 0 || gz >= this.GRID_SIZE) return true;
+                return this.grid[gz][gx] === 1;
+            }
+
+            // ==========================================
+            // 7. 3분 주기 이상 현상 시스템
+            // ==========================================
+            triggerAnomaly() {
+                this.anomalyCount++;
+                this.isAnomalyActive = true;
+                this.audio.playAnomalySound();
+
+                const fxOverlay = document.getElementById('fx-overlay');
+                fxOverlay.classList.add('anomaly-active');
+
+                const evidenceCount = this.getCollectedEvidenceCount();
+                if (evidenceCount < 3) {
+                    // 증거를 다 못 찾았을 경우 괴물의 감지 범위와 속도가 증가하고 근처로 유인됨
+                    this.monster.aggroBonus += 2.5;
+                    this.showToast(`⚠️ 이상 현상 발생! 어둠 속의 존재가 더욱 날카로워졌습니다! (위험도 ${this.anomalyCount}단계)`);
+
+                    // 플레이어와 너무 멀리 있다면 3~4칸 떨어진 복도로 순간이동시켜 긴장감 극대화
+                    if (this.monster.pos.distanceTo(this.player.pos) > 22) {
+                        for (let z = 1; z < this.GRID_SIZE - 1; z++) {
+                            for (let x = 1; x < this.GRID_SIZE - 1; x++) {
+                                if (this.grid[z][x] === 0) {
+                                    const d = Math.hypot(x * this.CELL_SIZE - this.player.pos.x, z * this.CELL_SIZE - this.player.pos.z);
+                                    if (d > 14 && d < 20) {
+                                        this.monster.pos.set(x * this.CELL_SIZE, 0, z * this.CELL_SIZE);
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    this.showToast('⚠️ 공간이 뒤틀립니다! 모든 증거를 모았으니 서둘러 탈출구로 향하세요!');
+                }
+
+                // 6초간 조명 전체 소등 및 화면 왜곡
+                setTimeout(() => {
+                    this.isAnomalyActive = false;
+                    fxOverlay.classList.remove('anomaly-active');
+                }, 6000);
+            }
+
+            // ==========================================
+            // 8. 플레이어 이동, 충돌, 조명, 상호작용 업데이트
+            // ==========================================
+            updatePlayer(dt) {
+                const forward = new THREE.Vector3(-Math.sin(this.player.yaw), 0, -Math.cos(this.player.yaw));
+                const right = new THREE.Vector3(Math.cos(this.player.yaw), 0, -Math.sin(this.player.yaw));
+
+                const move = new THREE.Vector3();
+                if (this.keys['KeyW']) move.add(forward);
+                if (this.keys['KeyS']) move.sub(forward);
+                if (this.keys['KeyD']) move.add(right);
+                if (this.keys['KeyA']) move.sub(right);
+
+                const isMoving = move.lengthSq() > 0;
+                const wantsRun = (this.keys['ShiftLeft'] || this.keys['ShiftRight']) && isMoving && this.player.stamina > 5;
+
+                if (wantsRun) {
+                    this.player.stamina = Math.max(0, this.player.stamina - 26 * dt);
+                } else {
+                    this.player.stamina = Math.min(100, this.player.stamina + 16 * dt);
+                }
+
+                if (isMoving) {
+                    move.normalize();
+                    const currentSpeed = wantsRun ? this.player.runSpeed : this.player.speed;
+
+                    const nextX = this.player.pos.x + move.x * currentSpeed * dt;
+                    if (!this.checkCollision(nextX, this.player.pos.z)) {
+                        this.player.pos.x = nextX;
+                    }
+
+                    const nextZ = this.player.pos.z + move.z * currentSpeed * dt;
+                    if (!this.checkCollision(this.player.pos.x, nextZ)) {
+                        this.player.pos.z = nextZ;
+                    }
+
+                    // 걷기/달리기 머리 흔들림(Head Bob) 및 발소리
+                    this.audio.stepTimer -= dt * (wantsRun ? 1.65 : 1.0);
+                    if (this.audio.stepTimer <= 0) {
+                        this.audio.playFootstep(wantsRun);
+                        this.audio.stepTimer = 0.48;
+                    }
+                    this.player.pos.y = 1.7 + Math.sin(this.survivalTime * (wantsRun ? 14 : 9)) * 0.055;
+                } else {
+                    this.player.pos.y += (1.7 - this.player.pos.y) * 10 * dt;
+                }
+
+                // 카메라 트랜스폼 반영
+                this.camera.position.copy(this.player.pos);
+                const euler = new THREE.Euler(this.player.pitch, this.player.yaw, 0, 'YXZ');
+                this.camera.quaternion.setFromEuler(euler);
+
+                // 손전등 배터리 소모 및 밝기 조절
+                if (this.player.flashlightOn && this.player.battery > 0) {
+                    this.player.battery = Math.max(0, this.player.battery - 1.15 * dt);
+                    const lowFlicker = this.player.battery < 15 && Math.random() < 0.25 ? 0.3 : 1.0;
+                    this.flashlight.intensity = 2.2 * lowFlicker;
+                    if (this.player.battery === 0) {
+                        this.player.flashlightOn = false;
+                        this.flashlight.intensity = 0;
+                        this.showToast('손전등 배터리가 모두 소진되었습니다!');
+                    }
+                } else {
+                    this.flashlight.intensity = 0;
+                }
+
+                // 천장 형광등 깜빡임 및 이상 현상 소등 처리
+                this.lights.forEach(l => {
+                    if (this.isAnomalyActive) {
+                        l.light.intensity = 0;
+                        l.panel.color.setHex(0x11110d);
+                    } else if (l.flicker) {
+                        const wave = Math.sin(this.survivalTime * 18 + l.phase) * Math.cos(this.survivalTime * 31);
+                        const on = wave > -0.65;
+                        l.light.intensity = on ? l.baseIntensity : 0.05;
+                        l.panel.color.setHex(on ? 0xfff8d6 : 0x333022);
+                    } else {
+                        l.light.intensity = l.baseIntensity;
+                        l.panel.color.setHex(0xfff8d6);
+                    }
+                });
+
+                // Raycast로 전방 상호작용 오브젝트 탐색
+                this.checkInteractionTarget();
+            }
+
+            checkCollision(x, z) {
+                const r = this.player.radius;
+                for (const box of this.colliders) {
+                    if (x + r > box.minX && x - r < box.maxX && z + r > box.minZ && z - r < box.maxZ) {
+                        return true;
+                    }
+                }
+                return false;
+            }
+
+            checkInteractionTarget() {
+                this.raycaster.setFromCamera(new THREE.Vector2(0, 0), this.camera);
+                this.raycaster.far = 3.2;
+                const hits = this.raycaster.intersectObjects(this.interactables, false);
+
+                const promptEl = document.getElementById('interact-prompt');
+                const crosshair = document.getElementById('crosshair');
+
+                if (hits.length > 0 && hits[0].object.userData.prompt) {
+                    this.currentTarget = hits[0].object;
+                    promptEl.textContent = this.currentTarget.userData.prompt;
+                    promptEl.classList.remove('hidden');
+                    crosshair.classList.add('scale-150', 'bg-yellow-400');
+                } else {
+                    this.currentTarget = null;
+                    promptEl.classList.add('hidden');
+                    crosshair.classList.remove('scale-150', 'bg-yellow-400');
+                }
+            }
+
+            interact() {
+                if (!this.currentTarget) return;
+                const data = this.currentTarget.userData;
+
+                if (data.type === 'ITEM') {
+                    this.audio.playPickup();
+                    this.inventory.push(data.itemId);
+                    const info = ITEM_DB[data.itemId];
+                    this.showToast(`[${info.name}] 획득! (Tab키로 인벤토리 확인)`);
+
+                    // 씬에서 아이템 제거
+                    this.scene.remove(this.currentTarget);
+                    this.interactables = this.interactables.filter(obj => obj !== this.currentTarget);
+                    this.currentTarget = null;
+                    this.updateHUD();
+                } else if (data.type === 'EMPTY_PROP') {
+                    this.showToast('먼지만 가득 쌓여 있습니다. 아무것도 없습니다.');
+                } else if (data.type === 'EXIT_DOOR') {
+                    this.openKeypadModal();
+                }
+            }
+
+            // ==========================================
+            // 9. 인벤토리 및 아이템 조합 시스템
+            // ==========================================
+            getCollectedEvidenceCount() {
+                let count = 0;
+                if (this.inventory.includes('repaired_wire')) count++;
+                if (this.inventory.includes('full_map') && this.inventory.includes('cipher_note')) count++;
+                if (this.inventory.includes('master_key')) count++;
+                return count;
+            }
+
+            openInventory() {
+                this.state = 'INVENTORY';
+                document.exitPointerLock();
+                document.getElementById('inventory-modal').classList.remove('hidden');
+                document.getElementById('inventory-modal').classList.add('flex');
+                this.renderInventoryUI();
+            }
+
+            closeInventory() {
+                document.getElementById('inventory-modal').classList.add('hidden');
+                document.getElementById('inventory-modal').classList.remove('flex');
+                this.state = 'PLAYING';
+                this.requestLock();
+            }
+
+            renderInventoryUI() {
+                const grid = document.getElementById('inventory-grid');
+                grid.innerHTML = '';
+
+                this.inventory.forEach((itemId, idx) => {
+                    const item = ITEM_DB[itemId];
+                    const isSelected = this.selectedItemIdx === idx;
+                    const inCraft = this.craftSlots.includes(idx);
+
+                    const slot = document.createElement('div');
+                    slot.className = `p-2.5 rounded-lg border cursor-pointer flex flex-col items-center justify-center text-center transition ${
+                        isSelected ? 'bg-yellow-950/80 border-yellow-400' : 'bg-stone-900 border-stone-700 hover:border-stone-500'
+                    } ${inCraft ? 'ring-2 ring-emerald-500' : ''}`;
+
+                    slot.innerHTML = `
+                        <div class="text-2xl mb-1">${item.icon}</div>
+                        <div class="text-[11px] font-bold text-stone-200 leading-tight line-clamp-2">${item.name}</div>
+                    `;
+
+                    slot.onclick = () => {
+                        this.selectedItemIdx = idx;
+                        // 조합 슬롯에도 자동 할당 (비어있는 슬롯이 있다면)
+                        if (!this.craftSlots.includes(idx)) {
+                            if (this.craftSlots[0] === null) this.craftSlots[0] = idx;
+                            else if (this.craftSlots[1] === null) this.craftSlots[1] = idx;
+                        }
+                        this.renderInventoryUI();
+                    };
+                    grid.appendChild(slot);
+                });
+
+                // 상세 정보 업데이트
+                const useBtn = document.getElementById('use-item-btn');
+                if (this.selectedItemIdx !== null && this.inventory[this.selectedItemIdx]) {
+                    const item = ITEM_DB[this.inventory[this.selectedItemIdx]];
+                    document.getElementById('detail-name').textContent = `${item.icon} ${item.name}`;
+                    document.getElementById('detail-type').textContent = `[분류: ${item.type}]`;
+                    document.getElementById('detail-desc').textContent = item.desc;
+
+                    if (item.usable) {
+                        useBtn.classList.remove('hidden');
+                    } else {
+                        useBtn.classList.add('hidden');
+                    }
+                } else {
+                    document.getElementById('detail-name').textContent = '선택된 아이템 없음';
+                    document.getElementById('detail-type').textContent = '';
+                    document.getElementById('detail-desc').textContent = '아이템을 클릭하면 상세 설명과 조합을 진행할 수 있습니다.';
+                    useBtn.classList.add('hidden');
+                }
+
+                // 조합 슬롯 UI 업데이트
+                const s1 = document.getElementById('craft-slot-1');
+                const s2 = document.getElementById('craft-slot-2');
+                s1.textContent = this.craftSlots[0] !== null && this.inventory[this.craftSlots[0]]
+                    ? ITEM_DB[this.inventory[this.craftSlots[0]]].name : '슬롯 1 (비어있음)';
+                s2.textContent = this.craftSlots[1] !== null && this.inventory[this.craftSlots[1]]
+                    ? ITEM_DB[this.inventory[this.craftSlots[1]]].name : '슬롯 2 (비어있음)';
+            }
+
+            useSelectedItem() {
+                if (this.selectedItemIdx === null) return;
+                const itemId = this.inventory[this.selectedItemIdx];
+                if (itemId === 'battery') {
+                    this.player.battery = Math.min(100, this.player.battery + 65);
+                    this.player.flashlightOn = true;
+                    this.inventory.splice(this.selectedItemIdx, 1);
+                    this.selectedItemIdx = null;
+                    this.craftSlots = [null, null];
+                    this.audio.playPickup();
+                    this.showToast('배터리를 교체하여 손전등 전력이 충전되었습니다!');
+                    this.renderInventoryUI();
+                    this.updateHUD();
+                }
+            }
+
+            craftItems() {
+                const [i1, i2] = this.craftSlots;
+                if (i1 === null || i2 === null || i1 === i2) {
+                    this.showToast('조합할 서로 다른 두 아이템을 선택하세요.');
+                    return;
+                }
+
+                const id1 = this.inventory[i1];
+                const id2 = this.inventory[i2];
+                const pair = [id1, id2].sort().join('+');
+
+                let resultId = null;
+                if (pair === 'fuse_part+wire_cut') resultId = 'repaired_wire';
+                if (pair === 'map_left+map_right') resultId = 'full_map';
+
+                if (resultId) {
+                    // 높은 인덱스부터 제거
+                    const toRemove = [i1, i2].sort((a, b) => b - a);
+                    this.inventory.splice(toRemove[0], 1);
+                    this.inventory.splice(toRemove[1], 1);
+                    this.inventory.push(resultId);
+
+                    this.craftSlots = [null, null];
+                    this.selectedItemIdx = this.inventory.length - 1;
+                    this.audio.playPickup();
+                    this.showToast(`조합 성공! [${ITEM_DB[resultId].name}]을(를) 완성했습니다!`);
+                    this.renderInventoryUI();
+                    this.updateHUD();
+                } else {
+                    this.showToast('이 두 아이템은 서로 조합할 수 없습니다.');
+                }
+            }
+
+            // ==========================================
+            // 10. 탈출구 보안 장치 및 승리/게임오버 처리
+            // ==========================================
+            openKeypadModal() {
+                this.state = 'KEYPAD';
+                document.exitPointerLock();
+                this.inputCode = '';
+                document.getElementById('keypad-display').textContent = '----';
+
+                const hasWire = this.inventory.includes('repaired_wire');
+                const hasKey = this.inventory.includes('master_key');
+
+                const powerEl = document.getElementById('exit-power-status');
+                powerEl.textContent = hasWire ? '연결 완료 (정상)' : '미연결 (수리된 배선 킷 필요)';
+                powerEl.className = hasWire ? 'font-bold text-emerald-400' : 'font-bold text-red-400';
+
+                const keyEl = document.getElementById('exit-key-status');
+                keyEl.textContent = hasKey ? '인증됨 (정상)' : '미확인 (마스터 카드키 필요)';
+                keyEl.className = hasKey ? 'font-bold text-emerald-400' : 'font-bold text-red-400';
+
+                document.getElementById('keypad-modal').classList.remove('hidden');
+                document.getElementById('keypad-modal').classList.add('flex');
+            }
+
+            closeKeypadModal() {
+                document.getElementById('keypad-modal').classList.add('hidden');
+                document.getElementById('keypad-modal').classList.remove('flex');
+                this.state = 'PLAYING';
+                this.requestLock();
+            }
+
+            attemptEscape() {
+                const hasWire = this.inventory.includes('repaired_wire');
+                const hasKey = this.inventory.includes('master_key');
+
+                if (!hasWire || !hasKey) {
+                    this.showToast('탈출구 전력이 부족하거나 보안 카드키가 없습니다!');
+                    return;
+                }
+
+                if (this.inputCode === this.escapeCode) {
+                    this.triggerVictory();
+                } else {
+                    this.showToast('보안 암호가 일치하지 않습니다! (지도와 암호 쪽지를 확인하세요)');
+                    this.inputCode = '';
+                    document.getElementById('keypad-display').textContent = '----';
+                    // 오답 시 괴물이 소리를 듣고 근처로 유인됨
+                    this.monster.state = 'CHASE';
+                    this.audio.playMonsterScreech();
+                }
+            }
+
+            triggerGameOver() {
+                this.state = 'GAMEOVER';
+                document.exitPointerLock();
+                this.audio.playMonsterScreech();
+                document.getElementById('hud').classList.add('hidden');
+                document.getElementById('inventory-modal').classList.add('hidden');
+                document.getElementById('keypad-modal').classList.add('hidden');
+                document.getElementById('gameover-time').textContent = this.formatTime(this.survivalTime);
+                document.getElementById('gameover-screen').classList.remove('hidden');
+                document.getElementById('gameover-screen').classList.add('flex');
+            }
+
+            triggerVictory() {
+                this.state = 'VICTORY';
+                document.exitPointerLock();
+                this.audio.playPickup();
+                document.getElementById('hud').classList.add('hidden');
+                document.getElementById('keypad-modal').classList.add('hidden');
+                document.getElementById('victory-time').textContent = this.formatTime(this.survivalTime);
+                document.getElementById('victory-anomalies').textContent = `${this.anomalyCount}회`;
+                document.getElementById('victory-screen').classList.remove('hidden');
+                document.getElementById('victory-screen').classList.add('flex');
+            }
+
+            // ==========================================
+            // 11. UI 업데이트 & 유틸리티
+            // ==========================================
+            formatTime(sec) {
+                const m = String(Math.floor(sec / 60)).padStart(2, '0');
+                const s = String(Math.floor(sec % 60)).padStart(2, '0');
+                return `${m}:${s}`;
+            }
+
+            showToast(msg) {
+                const toast = document.getElementById('toast-message');
+                toast.textContent = msg;
+                toast.classList.remove('opacity-0');
+                clearTimeout(this.toastTimeout);
+                this.toastTimeout = setTimeout(() => {
+                    toast.classList.add('opacity-0');
+                }, 3500);
+            }
+
+            updateHUD() {
+                document.getElementById('hud-time').textContent = this.formatTime(this.survivalTime);
+                document.getElementById('hud-anomaly-timer').textContent = `NEXT ANOMALY: ${this.formatTime(this.anomalyTimer)}`;
+
+                const evCount = this.getCollectedEvidenceCount();
+                document.getElementById('hud-evidence-count').textContent = `${evCount} / 3`;
+                document.getElementById('hud-objective').textContent = evCount >= 3
+                    ? '모든 증거 확보! 붉은 EXIT 탈출구를 찾아 탈출하세요!'
+                    : '방들을 수색하여 배선, 지도+암호, 카드키를 확보하세요';
+
+                const stam = Math.round(this.player.stamina);
+                document.getElementById('hud-stamina-text').textContent = `${stam}%`;
+                document.getElementById('hud-stamina-bar').style.width = `${stam}%`;
+
+                const bat = Math.round(this.player.battery);
+                document.getElementById('hud-battery-text').textContent = `${bat}%`;
+                document.getElementById('hud-battery-bar').style.width = `${bat}%`;
+            }
+
+            // ==========================================
+            // 12. 입력 이벤트 바인딩 및 메인 루프
+            // ==========================================
+            requestLock() {
+                const el = this.renderer.domElement;
+                if (el.requestPointerLock) {
+                    el.requestPointerLock();
+                }
+            }
+
+            startNewGame() {
+                this.audio.init();
+                this.audio.resume();
+
+                document.getElementById('start-screen').classList.add('hidden');
+                document.getElementById('pause-screen').classList.add('hidden');
+                document.getElementById('gameover-screen').classList.add('hidden');
+                document.getElementById('victory-screen').classList.add('hidden');
+                document.getElementById('hud').classList.remove('hidden');
+                document.getElementById('hud').classList.add('flex');
+
+                this.survivalTime = 0;
+                this.anomalyTimer = 180;
+                this.anomalyCount = 0;
+                this.isAnomalyActive = false;
+                document.getElementById('fx-overlay').classList.remove('anomaly-active', 'danger-pulse');
+
+                this.generateWorld();
+                this.state = 'PLAYING';
+                this.requestLock();
+                this.clock.getDelta();
+            }
+
+            bindEvents() {
+                // 버튼 바인딩
+                document.getElementById('start-btn').onclick = () => this.startNewGame();
+                document.getElementById('resume-btn').onclick = () => {
+                    document.getElementById('pause-screen').classList.add('hidden');
+                    this.state = 'PLAYING';
+                    this.requestLock();
+                };
+                document.getElementById('restart-pause-btn').onclick = () => this.startNewGame();
+                document.getElementById('restart-gameover-btn').onclick = () => this.startNewGame();
+                document.getElementById('restart-victory-btn').onclick = () => this.startNewGame();
+
+                // 인벤토리 버튼
+                document.getElementById('close-inv-btn').onclick = () => this.closeInventory();
+                document.getElementById('use-item-btn').onclick = () => this.useSelectedItem();
+                document.getElementById('craft-btn').onclick = () => this.craftItems();
+                document.getElementById('craft-slot-1').onclick = () => { this.craftSlots[0] = null; this.renderInventoryUI(); };
+                document.getElementById('craft-slot-2').onclick = () => { this.craftSlots[1] = null; this.renderInventoryUI(); };
+
+                // 키패드 버튼
+                document.querySelectorAll('.kp-btn').forEach(btn => {
+                    btn.onclick = () => {
+                        if (this.inputCode.length < 4) {
+                            this.inputCode += btn.dataset.key;
+                            document.getElementById('keypad-display').textContent = this.inputCode.padEnd(4, '-');
+                        }
+                    };
+                });
+                document.getElementById('kp-clear').onclick = () => {
+                    this.inputCode = '';
+                    document.getElementById('keypad-display').textContent = '----';
+                };
+                document.getElementById('kp-submit').onclick = () => this.attemptEscape();
+                document.getElementById('close-keypad-btn').onclick = () => this.closeKeypadModal();
+
+                // 캔버스 클릭 시 포인터 락 재요청
+                this.renderer.domElement.addEventListener('click', () => {
+                    if (this.state === 'PLAYING' && document.pointerLockElement !== this.renderer.domElement) {
+                        this.requestLock();
+                    }
+                });
+
+                // 포인터 락 해제 감지 (ESC 눌렀을 때 일시정지 전환)
+                document.addEventListener('pointerlockchange', () => {
+                    if (document.pointerLockElement !== this.renderer.domElement && this.state === 'PLAYING') {
+                        this.state = 'PAUSED';
+                        document.getElementById('pause-screen').classList.remove('hidden');
+                        document.getElementById('pause-screen').classList.add('flex');
+                    }
+                });
+
+                // 마우스 시점 회전
+                document.addEventListener('mousemove', (e) => {
+                    if (this.state !== 'PLAYING' || document.pointerLockElement !== this.renderer.domElement) return;
+                    const sensitivity = 0.0022;
+                    this.player.yaw -= e.movementX * sensitivity;
+                    this.player.pitch -= e.movementY * sensitivity;
+                    this.player.pitch = Math.max(-Math.PI / 2.2, Math.min(Math.PI / 2.2, this.player.pitch));
+                });
+
+                // 키보드 입력
+                document.addEventListener('keydown', (e) => {
+                    this.keys[e.code] = true;
+
+                    if (e.code === 'Tab' || e.code === 'KeyI') {
+                        if (this.state === 'PLAYING') {
+                            e.preventDefault();
+                            this.openInventory();
+                        } else if (this.state === 'INVENTORY') {
+                            e.preventDefault();
+                            this.closeInventory();
+                        }
+                    } else if (e.code === 'Escape') {
+                        if (this.state === 'INVENTORY') this.closeInventory();
+                        else if (this.state === 'KEYPAD') this.closeKeypadModal();
+                    } else if (this.state === 'PLAYING') {
+                        if (e.code === 'KeyE') {
+                            this.interact();
+                        } else if (e.code === 'KeyF') {
+                            if (this.player.battery > 0) {
+                                this.player.flashlightOn = !this.player.flashlightOn;
+                                this.audio.playPickup();
+                            } else {
+                                this.showToast('배터리가 없습니다!');
+                            }
+                        }
+                    }
+                });
+
+                document.addEventListener('keyup', (e) => {
+                    this.keys[e.code] = false;
+                });
+            }
+
+            animate() {
+                requestAnimationFrame(() => this.animate());
+
+                const dt = Math.min(this.clock.getDelta(), 0.1);
+
+                if (this.state === 'PLAYING') {
+                    this.survivalTime += dt;
+                    this.anomalyTimer -= dt;
+
+                    if (this.anomalyTimer <= 0) {
+                        this.anomalyTimer = 180; // 다음 3분 타이머 리셋
+                        this.triggerAnomaly();
+                    }
+
+                    this.updatePlayer(dt);
+                    this.updateMonster(dt);
+                    this.updateHUD();
+                }
+
+                this.renderer.render(this.scene, this.camera);
+            }
+        }
+
+        // 윈도우 로드 시 게임 인스턴스 초기화 및 루프 시작
+        window.onload = function () {
+            const game = new BackroomsGame();
+            game.animate();
+        };
+    </script>
+</body>
+</html>
