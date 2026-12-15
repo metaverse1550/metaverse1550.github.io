@@ -1,0 +1,1980 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>해양 비치 레이싱 (Ocean Beach Racing 2.5D)</title>
+    <style>
+        /* ==========================================================================
+           기본 스타일 및 아케이드 폰트/레이아웃 설정
+           ========================================================================== */
+        @import url('https://fonts.googleapis.com/css2?family=Black+Han+Sans&family=Chakra+Petch:ital,wght@0,600;0,700;1,700&family=Noto+Sans+KR:wght@500;700;900&display=swap');
+
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+            user-select: none;
+            -webkit-user-select: none;
+        }
+
+        body {
+            background-color: #090d16;
+            color: #ffffff;
+            font-family: 'Chakra Petch', 'Noto Sans KR', sans-serif;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            min-height: 100vh;
+            overflow: hidden;
+        }
+
+        #game-wrapper {
+            position: relative;
+            width: 100vw;
+            max-width: 1024px;
+            aspect-ratio: 16 / 9;
+            max-height: 92vh;
+            border-radius: 16px;
+            overflow: hidden;
+            box-shadow: 0 20px 50px rgba(0, 180, 255, 0.25), 0 0 0 3px rgba(255, 255, 255, 0.15);
+            background: #111;
+        }
+
+        canvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+        }
+
+        /* 모바일/터치 컨트롤러 (화면 하단 바깥 배치) */
+        #touch-controls {
+            display: none;
+            width: 100%;
+            max-width: 1024px;
+            padding: 10px 16px;
+            justify-content: space-between;
+            align-items: center;
+            gap: 12px;
+        }
+
+        @media (pointer: coarse), (max-width: 768px) {
+            #touch-controls {
+                display: flex;
+            }
+            #game-wrapper {
+                max-height: 75vh;
+                border-radius: 8px;
+            }
+        }
+
+        .ctrl-group {
+            display: flex;
+            gap: 12px;
+        }
+
+        .arcade-btn {
+            background: linear-gradient(180deg, #ff9e00 0%, #ff5400 100%);
+            border: 2px solid #fff3b0;
+            border-radius: 14px;
+            color: white;
+            font-family: 'Chakra Petch', 'Noto Sans KR', sans-serif;
+            font-weight: 800;
+            font-size: 1.1rem;
+            padding: 14px 24px;
+            box-shadow: 0 5px 0 #9e2a2b, 0 8px 15px rgba(0,0,0,0.5);
+            cursor: pointer;
+            transition: transform 0.08s, box-shadow 0.08s;
+            touch-action: manipulation;
+        }
+
+        .arcade-btn:active, .arcade-btn.pressed {
+            transform: translateY(4px);
+            box-shadow: 0 1px 0 #9e2a2b, 0 3px 6px rgba(0,0,0,0.5);
+        }
+
+        .arcade-btn.boost {
+            background: linear-gradient(180deg, #00f5d4 0%, #00bbf9 100%);
+            border-color: #e0fbfc;
+            color: #03045e;
+            box-shadow: 0 5px 0 #0077b6, 0 8px 15px rgba(0, 187, 249, 0.4);
+        }
+
+        .arcade-btn.boost:active, .arcade-btn.boost.pressed {
+            box-shadow: 0 1px 0 #0077b6;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="game-wrapper">
+        <canvas id="gameCanvas"></canvas>
+    </div>
+
+    <!-- 모바일/태블릿 환경 대응 외부 터치 조작 버튼 -->
+    <div id="touch-controls">
+        <div class="ctrl-group">
+            <button id="btn-left" class="arcade-btn" aria-label="좌회전">◀ LEFT</button>
+            <button id="btn-right" class="arcade-btn" aria-label="우회전">RIGHT ▶</button>
+        </div>
+        <button id="btn-boost" class="arcade-btn boost" aria-label="부스터">🔥 BOOST</button>
+    </div>
+
+    <script>
+    /**
+     * ============================================================================
+     * 해양 비치 레이싱 (OCEAN BEACH RACING 2.5D)
+     * Pseudo-3D Road Projection Engine & Arcade Obstacle Avoidance
+     * ============================================================================
+     */
+
+    // ============================================================================
+    // 1. CONFIG: 게임 밸런스, 2.5D 투영 상수, 스테이지 테마 데이터
+    // ============================================================================
+    const CONFIG = {
+        WIDTH: 1280,                // 내부 논리 해상도 너비
+        HEIGHT: 720,                // 내부 논리 해상도 높이
+        FPS: 60,
+        ROAD_WIDTH: 2000,           // 도로 논리 반폭 (-2000 ~ +2000)
+        SEGMENT_LENGTH: 200,        // 세그먼트 1개당 Z축 길이
+        RUMBLE_LENGTH: 3,           // 연석(Rumble strip) 색상 교차 주기
+        DRAW_DISTANCE: 220,         // 전방 렌더링 세그먼트 수
+        CAMERA_HEIGHT: 1050,        // 카메라 지상 높이
+        BASE_FOV: 100,              // 기본 시야각(FOV)
+        BOOST_FOV: 122,             // 부스터 발동 시 확장 시야각
+        LANES: 3,                   // 도로 차선 수
+
+        // 플레이어 차량 물리 수치 (속도 하향 조정)
+        MAX_SPEED: 10800,           // 일반 최고 속도 (기존 14500 -> 10800)
+        BOOST_SPEED: 16800,         // 부스터 최고 속도 (기존 22500 -> 16800)
+        ACCEL: 5000,                // 자동 가속도
+        BOOST_ACCEL: 14000,         // 부스터 가속도
+        OFFROAD_DECEL: 7500,        // 감속 계수
+        OFFROAD_LIMIT: 8500,        // 연석 접촉 시 최대 속도
+        STEER_SPEED: 2.15,          // 좌우 조향 민감도
+        CENTRIFUGAL: 0.22,          // 커브 원심력 계수
+
+        // 부스터 게이지 시스템
+        BOOST_MAX: 100,
+        BOOST_DRAIN: 36,            // 초당 소모량
+        BOOST_REGEN: 16,            // 초당 자동 회복량
+        BOOST_MIN_START: 20,        // 발동 최소 요구 게이지
+
+        // 점수 및 저장 키
+        STORAGE_KEY: 'ocean_beach_racing_best_v1',
+
+        // 3단계 스테이지 구성 데이터 (속도 하향에 맞춘 여유 제한 시간 조정)
+        STAGES: [
+            {
+                id: 1,
+                name: 'STAGE 1 : 화창한 해변',
+                subtitle: 'SUNNY BEACH COAST',
+                segments: 850,          // 스테이지 총 길이 (세그먼트 수)
+                timeLimit: 48,          // 제한 시간 (초)
+                spawnStep: 15,          // 장애물 스폰 체크 간격 (세그먼트 단위, 클수록 드물게 등장)
+                spawnRate: 0.14,        // 장애물 스폰 확률
+                doubleLaneChance: 0.0,  // 2차선 동시 차단 확률 (1스테이지는 없음)
+                speedMult: 0.85,        // 장애물 이동 속도 배율
+                theme: {
+                    skyTop: '#0077b6',
+                    skyBottom: '#90e0ef',
+                    sunColor: '#fff3b0',
+                    seaFar: '#0096c7',
+                    seaNear: '#00b4d8',
+                    groundLight: '#f4d58d',
+                    groundDark: '#e9c46a',
+                    roadLight: '#5c677d',
+                    roadDark: '#4a5568',
+                    rumbleLight: '#ff595e',
+                    rumbleDark: '#ffffff',
+                    laneColor: 'rgba(255, 255, 255, 0.75)',
+                    fogColor: 'rgba(144, 224, 239, 0.35)',
+                    isTunnel: false,
+                    isShallowWater: false
+                }
+            },
+            {
+                id: 2,
+                name: 'STAGE 2 : 얕은 바다 해안도로',
+                subtitle: 'SHALLOW LAGOON CAUSEWAY',
+                segments: 1050,
+                timeLimit: 56,
+                spawnStep: 10,          // 중간 간격으로 증가
+                spawnRate: 0.21,        // 중간 스폰 확률
+                doubleLaneChance: 0.16, // 가끔 2차선 배치
+                speedMult: 1.1,
+                theme: {
+                    skyTop: '#00b4d8',
+                    skyBottom: '#caf0f8',
+                    sunColor: '#ffffff',
+                    seaFar: '#48cae4',
+                    seaNear: '#90e0ef',
+                    groundLight: '#48cae4',
+                    groundDark: '#00b4d8',
+                    roadLight: '#d4a373', // 나무/모래 해안 데크 느낌
+                    roadDark: '#bc8a5f',
+                    rumbleLight: '#ffbe0b',
+                    rumbleDark: '#3a86ff',
+                    laneColor: 'rgba(255, 255, 255, 0.85)',
+                    fogColor: 'rgba(202, 240, 248, 0.35)',
+                    isTunnel: false,
+                    isShallowWater: true
+                }
+            },
+            {
+                id: 3,
+                name: 'STAGE 3 : 심해 해저 터널',
+                subtitle: 'ABYSSAL GLASS TUNNEL',
+                segments: 1250,
+                timeLimit: 64,
+                spawnStep: 7,           // 촘촘한 간격으로 다수 등장
+                spawnRate: 0.26,        // 높은 스폰 확률
+                doubleLaneChance: 0.32, // 빈번한 2차선 압박 패턴
+                speedMult: 1.35,
+                theme: {
+                    skyTop: '#03045e',
+                    skyBottom: '#023e8a',
+                    sunColor: '#00f5d4', // 심해 발광 코어
+                    seaFar: '#011627',
+                    seaNear: '#022b3a',
+                    groundLight: '#0b132b',
+                    groundDark: '#1c2541',
+                    roadLight: '#1b263b',
+                    roadDark: '#0d1b2a',
+                    rumbleLight: '#00f5d4',
+                    rumbleDark: '#f72585',
+                    laneColor: 'rgba(0, 245, 212, 0.7)',
+                    fogColor: 'rgba(3, 4, 94, 0.55)',
+                    isTunnel: true,
+                    isShallowWater: false
+                }
+            }
+        ]
+    };
+
+    // ============================================================================
+    // 2. SOUND: Web Audio API 기반 신디사이저 아케이드 효과음 (외부 파일 불필요)
+    // ============================================================================
+    const SOUND = {
+        ctx: null,
+        muted: false,
+        init() {
+            if (!this.ctx) {
+                const AudioContext = window.AudioContext || window.webkitAudioContext;
+                if (AudioContext) this.ctx = new AudioContext();
+            }
+            if (this.ctx && this.ctx.state === 'suspended') {
+                this.ctx.resume();
+            }
+        },
+        playTone(freq, type, duration, vol = 0.15, slideFreq = null) {
+            if (this.muted || !this.ctx) return;
+            try {
+                const osc = this.ctx.createOscillator();
+                const gain = this.ctx.createGain();
+                osc.type = type;
+                osc.frequency.setValueAtTime(freq, this.ctx.currentTime);
+                if (slideFreq) {
+                    osc.frequency.exponentialRampToValueAtTime(slideFreq, this.ctx.currentTime + duration);
+                }
+                gain.gain.setValueAtTime(vol, this.ctx.currentTime);
+                gain.gain.exponentialRampToValueAtTime(0.001, this.ctx.currentTime + duration);
+                osc.connect(gain);
+                gain.connect(this.ctx.destination);
+                osc.start();
+                osc.stop(this.ctx.currentTime + duration);
+            } catch (e) {}
+        },
+        playBoost() {
+            this.playTone(180, 'sawtooth', 0.35, 0.16, 620);
+        },
+        playCrash() {
+            this.playTone(140, 'sawtooth', 0.45, 0.28, 35);
+            this.playTone(90, 'square', 0.5, 0.25, 25);
+        },
+        playStageClear() {
+            const notes = [523.25, 659.25, 783.99, 1046.50];
+            notes.forEach((n, idx) => {
+                setTimeout(() => this.playTone(n, 'triangle', 0.22, 0.18), idx * 90);
+            });
+        },
+        playWarning() {
+            this.playTone(880, 'sine', 0.1, 0.08, 660);
+        }
+    };
+
+    // ============================================================================
+    // 3. STATE: 전역 게임 상태 및 기록 관리
+    // ============================================================================
+    const STATE = {
+        mode: 'TITLE',              // 'TITLE' | 'PLAYING' | 'STAGE_CLEAR' | 'GAMEOVER' | 'VICTORY'
+        stageIndex: 0,              // 현재 스테이지 인덱스 (0, 1, 2)
+        score: 0,                   // 현재 누적 점수
+        stageStartScore: 0,         // 스테이지 시작 시점 점수 (재시작 시 복원용)
+        bestScore: 0,               // 최고 기록 점수
+        bestTime: null,             // 전체 완주 최단 시간 (초)
+        totalElapsedTime: 0,        // 전체 완주 누적 주행 시간
+        timeLeft: 0,                // 현재 스테이지 남은 제한 시간
+        deathReason: '',            // 'CRASH' | 'TIMEOUT'
+        lastTimeBonus: 0,           // 스테이지 클리어 보너스 점수
+        cameraDepth: 0,             // 카메라와 플레이어 간 Z 오프셋
+        fov: CONFIG.BASE_FOV,       // 현재 시야각
+        flashAlpha: 0,              // 화면 플래시 효과 강도
+
+        loadBest() {
+            try {
+                const raw = localStorage.getItem(CONFIG.STORAGE_KEY);
+                if (raw) {
+                    const data = JSON.parse(raw);
+                    this.bestScore = data.bestScore || 0;
+                    this.bestTime = data.bestTime || null;
+                }
+            } catch (e) {}
+        },
+        saveBest() {
+            try {
+                if (this.score > this.bestScore) {
+                    this.bestScore = Math.floor(this.score);
+                }
+                localStorage.setItem(CONFIG.STORAGE_KEY, JSON.stringify({
+                    bestScore: this.bestScore,
+                    bestTime: this.bestTime
+                }));
+            } catch (e) {}
+        }
+    };
+
+    // ============================================================================
+    // 4. INPUT: 키보드 및 터치 입력 관리
+    // ============================================================================
+    const INPUT = {
+        left: false,
+        right: false,
+        boost: false,
+
+        init() {
+            window.addEventListener('keydown', (e) => {
+                SOUND.init();
+                if (['ArrowLeft', 'ArrowRight', 'Space', ' '].includes(e.key)) {
+                    e.preventDefault();
+                }
+                const key = e.key.toLowerCase();
+                if (key === 'arrowleft' || key === 'a') this.left = true;
+                if (key === 'arrowright' || key === 'd') this.right = true;
+                if (e.code === 'Space' || key === ' ') this.boost = true;
+
+                // 상태 전환 단축키
+                if (key === 'r') {
+                    if (STATE.mode === 'GAMEOVER') restartCurrentStage();
+                    else if (STATE.mode === 'VICTORY' || STATE.mode === 'TITLE') startNewGame();
+                }
+                if (key === 'enter' || e.code === 'Space') {
+                    if (STATE.mode === 'TITLE') startNewGame();
+                    else if (STATE.mode === 'STAGE_CLEAR') advanceNextStage();
+                    else if (STATE.mode === 'GAMEOVER') restartCurrentStage();
+                    else if (STATE.mode === 'VICTORY') startNewGame();
+                }
+            });
+
+            window.addEventListener('keyup', (e) => {
+                const key = e.key.toLowerCase();
+                if (key === 'arrowleft' || key === 'a') this.left = false;
+                if (key === 'arrowright' || key === 'd') this.right = false;
+                if (e.code === 'Space' || key === ' ') this.boost = false;
+            });
+
+            // 캔버스 클릭으로 시작/진행/재시작 지원
+            const canvas = document.getElementById('gameCanvas');
+            canvas.addEventListener('click', () => {
+                SOUND.init();
+                if (STATE.mode === 'TITLE') startNewGame();
+                else if (STATE.mode === 'STAGE_CLEAR') advanceNextStage();
+                else if (STATE.mode === 'GAMEOVER') restartCurrentStage();
+                else if (STATE.mode === 'VICTORY') startNewGame();
+            });
+
+            // 외부 터치 버튼 바인딩
+            this.bindTouchButton('btn-left', 'left');
+            this.bindTouchButton('btn-right', 'right');
+            this.bindTouchButton('btn-boost', 'boost');
+        },
+
+        bindTouchButton(id, prop) {
+            const btn = document.getElementById(id);
+            if (!btn) return;
+            const press = (e) => {
+                e.preventDefault();
+                SOUND.init();
+                this[prop] = true;
+                btn.classList.add('pressed');
+            };
+            const release = (e) => {
+                e.preventDefault();
+                this[prop] = false;
+                btn.classList.remove('pressed');
+            };
+            btn.addEventListener('touchstart', press, { passive: false });
+            btn.addEventListener('touchend', release, { passive: false });
+            btn.addEventListener('mousedown', press);
+            btn.addEventListener('mouseup', release);
+            btn.addEventListener('mouseleave', release);
+        }
+    };
+
+    // ============================================================================
+    // 5. TRACK / MAP: 2.5D 세그먼트 트랙 생성 및 투영 수학 유틸리티
+    // ============================================================================
+    const TRACK = {
+        segments: [],
+        trackLength: 0,
+        skyOffset: 0,
+
+        // 3D 월드 좌표 -> 2D 스크린 좌표 원근 투영 함수
+        project(p, cameraX, cameraY, cameraZ, cameraDepth, width, height, roadWidth) {
+            p.camera.x = (p.world.x || 0) - cameraX;
+            p.camera.y = (p.world.y || 0) - cameraY;
+            p.camera.z = (p.world.z || 0) - cameraZ;
+
+            // 카메라 바로 앞/뒤 클리핑 방지
+            const z = Math.max(1, p.camera.z);
+            p.screen.scale = cameraDepth / z;
+            p.screen.x = Math.round((width / 2) + (p.screen.scale * p.camera.x * width / 2));
+            p.screen.y = Math.round((height / 2) - (p.screen.scale * p.camera.y * height / 2));
+            p.screen.w = Math.round((p.screen.scale * roadWidth * width / 2));
+        },
+
+        // 스테이지 데이터 기반 도로 세그먼트 빌드
+        build(stageConfig) {
+            this.segments = [];
+            const totalSegs = stageConfig.segments;
+            const theme = stageConfig.theme;
+
+            // 커브 및 언덕 구간 자동 생성 (아케이드 느낌의 부드러운 굴곡)
+            const sections = [];
+            let cursor = 40; // 시작 직선 안전 구간
+            let dir = 1;
+            while (cursor < totalSegs - 80) {
+                const len = 60 + Math.floor(Math.random() * 70);
+                const curve = (Math.random() < 0.72) ? dir * (1.2 + Math.random() * 2.2) : 0;
+                const hill = (Math.random() < 0.55) ? ((Math.random() - 0.45) * 1800) : 0;
+                sections.push({ start: cursor, end: cursor + len, curve, hill });
+                cursor += len + 25;
+                dir *= -1;
+            }
+
+            let lastY = 0;
+            for (let n = 0; n < totalSegs; n++) {
+                let curve = 0;
+                let targetY = lastY;
+
+                for (const sec of sections) {
+                    if (n >= sec.start && n <= sec.end) {
+                        const progress = (n - sec.start) / (sec.end - sec.start);
+                        // 사인파 보간으로 부드러운 커브 및 언덕 진입/탈출
+                        curve = sec.curve * Math.sin(progress * Math.PI);
+                        targetY = Math.sin(progress * Math.PI * 2) * sec.hill;
+                        break;
+                    }
+                }
+
+                // 결승선 구간은 평탄한 직선
+                if (n > totalSegs - 50) {
+                    curve = 0;
+                    targetY = 0;
+                }
+
+                const isDark = Math.floor(n / CONFIG.RUMBLE_LENGTH) % 2 === 1;
+                const isFinishLine = (n >= totalSegs - 18 && n <= totalSegs - 14);
+                const isStartLine = (n >= 4 && n <= 6);
+
+                let color = {
+                    road: isDark ? theme.roadDark : theme.roadLight,
+                    grass: isDark ? theme.groundDark : theme.groundLight,
+                    rumble: isDark ? theme.rumbleDark : theme.rumbleLight,
+                    lane: !isDark ? theme.laneColor : null
+                };
+
+                if (isFinishLine || isStartLine) {
+                    color.road = (n % 2 === 0) ? '#ffffff' : '#111111';
+                    color.rumble = '#ffbe0b';
+                }
+
+                this.segments.push({
+                    index: n,
+                    p1: { world: { x: 0, y: lastY, z: n * CONFIG.SEGMENT_LENGTH }, camera: {}, screen: {} },
+                    p2: { world: { x: 0, y: targetY, z: (n + 1) * CONFIG.SEGMENT_LENGTH }, camera: {}, screen: {} },
+                    curve: curve,
+                    color: color,
+                    props: [],      // 도로변 장식물 (야자수, 바위, 터널 아치, 산호 등)
+                    clip: 0
+                });
+
+                lastY = targetY;
+            }
+
+            this.trackLength = this.segments.length * CONFIG.SEGMENT_LENGTH;
+            this.populateScenery(stageConfig);
+        },
+
+        // 도로 양옆 배경 오브젝트 배치
+        populateScenery(stageConfig) {
+            const theme = stageConfig.theme;
+            for (let n = 10; n < this.segments.length - 10; n++) {
+                const seg = this.segments[n];
+
+                if (theme.isTunnel) {
+                    // 심해 해저 터널: 주기적 발광 아치 프레임 및 심해 해초/해파리 장식
+                    if (n % 14 === 0) {
+                        seg.props.push({ type: 'TUNNEL_ARCH', offset: 0, scale: 1 });
+                    }
+                    if (n % 9 === 0) {
+                        const side = (n % 18 === 0) ? -1 : 1;
+                        seg.props.push({
+                            type: 'GLOW_CORAL',
+                            offset: side * (1.45 + Math.random() * 0.6),
+                            color: (n % 3 === 0) ? '#00f5d4' : '#f72585'
+                        });
+                    }
+                } else if (theme.isShallowWater) {
+                    // 얕은 바다 해안도로: 부표, 암초, 야자수 섬
+                    if (n % 12 === 0) {
+                        seg.props.push({ type: 'BUOY', offset: -1.35 });
+                        seg.props.push({ type: 'BUOY', offset: 1.35 });
+                    }
+                    if (n % 23 === 0) {
+                        const side = (Math.random() < 0.5) ? -1 : 1;
+                        seg.props.push({ type: 'PALM_ISLAND', offset: side * (2.1 + Math.random() * 0.8) });
+                    }
+                } else {
+                    // 화창한 해변: 야자수, 파라솔, 서핑보드
+                    if (n % 8 === 0) {
+                        const side = (n % 16 === 0) ? -1 : 1;
+                        seg.props.push({
+                            type: 'PALM_TREE',
+                            offset: side * (1.45 + Math.random() * 1.1)
+                        });
+                    }
+                    if (n % 19 === 0) {
+                        const side = (Math.random() < 0.5) ? -1 : 1;
+                        seg.props.push({
+                            type: 'UMBRELLA',
+                            offset: side * (1.65 + Math.random() * 0.5),
+                            color: (n % 2 === 0) ? '#ff595e' : '#ffca3a'
+                        });
+                    }
+                }
+            }
+        },
+
+        findSegment(z) {
+            const idx = Math.floor(z / CONFIG.SEGMENT_LENGTH) % this.segments.length;
+            return this.segments[idx < 0 ? idx + this.segments.length : idx];
+        }
+    };
+
+    // ============================================================================
+    // 6. PLAYER: 해변 레이싱카(비치 버기/스포츠카) 상태 업데이트 및 렌더링
+    // ============================================================================
+    const PLAYER = {
+        x: 0,                       // 정규화된 도로 가로 위치 (-1.0 ~ +1.0이 도로 내부)
+        z: 0,                       // 트랙 상의 전진 거리
+        speed: 0,                   // 현재 속도
+        steer: 0,                   // 현재 조향각 (-1 ~ +1)
+        bounce: 0,                  // 노면 진동 바운스
+        boostGauge: CONFIG.BOOST_MAX,
+        isBoosting: false,
+        alive: true,
+        width: 0.24,                // 충돌 히트박스 반폭 (정규화 좌표)
+
+        reset() {
+            this.x = 0;
+            this.z = 0;
+            this.speed = 0;
+            this.steer = 0;
+            this.bounce = 0;
+            this.boostGauge = CONFIG.BOOST_MAX;
+            this.isBoosting = false;
+            this.alive = true;
+        },
+
+        update(dt) {
+            if (!this.alive) return;
+
+            const currentSeg = TRACK.findSegment(this.z + STATE.cameraDepth);
+            const speedPercent = this.speed / CONFIG.MAX_SPEED;
+
+            // 부스터 발동/해제 판정
+            if (INPUT.boost && this.boostGauge > 0 && (this.isBoosting || this.boostGauge >= CONFIG.BOOST_MIN_START)) {
+                if (!this.isBoosting) {
+                    SOUND.playBoost();
+                }
+                this.isBoosting = true;
+                this.boostGauge = Math.max(0, this.boostGauge - CONFIG.BOOST_DRAIN * dt);
+                if (this.boostGauge === 0) this.isBoosting = false;
+            } else {
+                this.isBoosting = false;
+                this.boostGauge = Math.min(CONFIG.BOOST_MAX, this.boostGauge + CONFIG.BOOST_REGEN * dt);
+            }
+
+            // 자동 가속 및 부스터 가속
+            const targetMaxSpeed = this.isBoosting ? CONFIG.BOOST_SPEED : CONFIG.MAX_SPEED;
+            const accelRate = this.isBoosting ? CONFIG.BOOST_ACCEL : CONFIG.ACCEL;
+
+            if (this.speed < targetMaxSpeed) {
+                this.speed = Math.min(targetMaxSpeed, this.speed + accelRate * dt);
+            } else {
+                this.speed = Math.max(targetMaxSpeed, this.speed - CONFIG.OFFROAD_DECEL * dt);
+            }
+
+            // 좌우 조향 및 차체 기울기 보간
+            let targetSteer = 0;
+            if (INPUT.left) targetSteer = -1;
+            if (INPUT.right) targetSteer = 1;
+            this.steer += (targetSteer - this.steer) * Math.min(1, dt * 14);
+
+            const dx = dt * CONFIG.STEER_SPEED * Math.max(0.35, speedPercent);
+            this.x += this.steer * dx;
+
+            // 커브 원심력 적용
+            this.x -= (dx * speedPercent * currentSeg.curve * CONFIG.CENTRIFUGAL);
+
+            // 도로 밖으로 나가지 못하도록 연석 경계(-0.92 ~ +0.92)에서 엄격하게 차단
+            const roadBoundary = 0.92;
+            if (this.x < -roadBoundary) {
+                this.x = -roadBoundary;
+            } else if (this.x > roadBoundary) {
+                this.x = roadBoundary;
+            }
+
+            // 전진 이동 및 점수 적립
+            const distDelta = this.speed * dt;
+            this.z += distDelta;
+            STATE.score += (distDelta * 0.015) * (this.isBoosting ? 1.5 : 1.0);
+
+            // 배경 하늘 패럴랙스 스크롤
+            TRACK.skyOffset += currentSeg.curve * speedPercent * dt * 0.25;
+
+            // 주행 진동 및 타이어 파티클 생성
+            this.bounce = Math.sin(this.z * 0.035) * (this.isBoosting ? 3.5 : 1.8) * speedPercent;
+            if (this.speed > 2500) {
+                EFFECTS.spawnDriveParticles(this.x, this.steer, this.isBoosting);
+            }
+
+            // 결승선 통과 체크 (트랙 끝에서 16세그먼트 지점)
+            const finishZ = (TRACK.segments.length - 16) * CONFIG.SEGMENT_LENGTH;
+            if (this.z >= finishZ) {
+                onStageClear();
+            }
+        },
+
+        // 후방 시점 아케이드 비치 버기/스포츠카 벡터 렌더링
+        draw(ctx, cx, cy, scale) {
+            if (!this.alive) return;
+
+            ctx.save();
+            ctx.translate(cx, cy + this.bounce);
+
+            // 조향에 따른 차체 롤(기울기) 효과
+            const tiltAngle = this.steer * 0.09;
+            ctx.rotate(tiltAngle);
+
+            const w = 138;
+            const h = 76;
+
+            // 1. 차량 하부 그림자
+            ctx.fillStyle = 'rgba(0, 0, 0, 0.42)';
+            ctx.beginPath();
+            ctx.ellipse(0, 12, w * 0.56, 18, 0, 0, Math.PI * 2);
+            ctx.fill();
+
+            // 2. 광폭 오프로드 비치 타이어 (좌/우)
+            const tireW = 28;
+            const tireH = 38;
+            const tireOffset = this.steer * 5;
+            ctx.fillStyle = '#1b1d24';
+            ctx.beginPath();
+            ctx.roundRect(-w * 0.52 + tireOffset, -tireH + 8, tireW, tireH, 6);
+            ctx.roundRect(w * 0.52 - tireW + tireOffset, -tireH + 8, tireW, tireH, 6);
+            ctx.fill();
+
+            // 타이어 트레드 하이라이트
+            ctx.fillStyle = '#3a3f4b';
+            ctx.fillRect(-w * 0.48 + tireOffset, -tireH + 13, 8, 26);
+            ctx.fillRect(w * 0.48 - 8 + tireOffset, -tireH + 13, 8, 26);
+
+            // 3. 리어 서스펜션 & 디퓨저
+            ctx.fillStyle = '#2b2d42';
+            ctx.beginPath();
+            ctx.roundRect(-w * 0.42, -26, w * 0.84, 24, 6);
+            ctx.fill();
+
+            // 4. 메인 차체 바디 (선명한 아케이드 레드/오렌지 그라데이션)
+            const bodyGrad = ctx.createLinearGradient(0, -h, 0, 0);
+            bodyGrad.addColorStop(0, '#ff9f1c');
+            bodyGrad.addColorStop(0.45, '#ff4d00');
+            bodyGrad.addColorStop(1, '#c9184a');
+            ctx.fillStyle = bodyGrad;
+
+            ctx.beginPath();
+            ctx.moveTo(-w * 0.46, -12);
+            ctx.lineTo(-w * 0.36, -46);
+            ctx.lineTo(w * 0.36, -46);
+            ctx.lineTo(w * 0.46, -12);
+            ctx.closePath();
+            ctx.fill();
+
+            // 흰색 레이싱 스트라이프
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(-16, -46, 10, 34);
+            ctx.fillRect(6, -46, 10, 34);
+
+            // 5. 오픈탑 롤케이지 & 운전자 실루엣
+            ctx.strokeStyle = '#edf2f4';
+            ctx.lineWidth = 4;
+            ctx.beginPath();
+            ctx.moveTo(-w * 0.25, -44);
+            ctx.lineTo(-w * 0.18, -68);
+            ctx.lineTo(w * 0.18, -68);
+            ctx.lineTo(w * 0.25, -44);
+            ctx.stroke();
+
+            // 운전자 헬멧
+            ctx.fillStyle = '#00bbf9';
+            ctx.beginPath();
+            ctx.arc(-12 + this.steer * 6, -54, 11, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = '#111';
+            ctx.fillRect(-20 + this.steer * 6, -57, 16, 5);
+
+            // 6. 리어 스포일러 윙
+            ctx.fillStyle = '#1d1e2c';
+            ctx.fillRect(-w * 0.34, -56, 6, 12);
+            ctx.fillRect(w * 0.34 - 6, -56, 6, 12);
+            ctx.fillStyle = '#ffbe0b';
+            ctx.beginPath();
+            ctx.roundRect(-w * 0.48, -62, w * 0.96, 9, 4);
+            ctx.fill();
+
+            // 7. LED 테일램프 & 듀얼 배기구
+            ctx.fillStyle = '#ff0055';
+            ctx.shadowColor = '#ff0055';
+            ctx.shadowBlur = 10;
+            ctx.fillRect(-w * 0.38, -32, 24, 7);
+            ctx.fillRect(w * 0.38 - 24, -32, 24, 7);
+            ctx.shadowBlur = 0;
+
+            // 배기 파이프
+            ctx.fillStyle = '#adb5bd';
+            ctx.beginPath();
+            ctx.arc(-22, -10, 6, 0, Math.PI * 2);
+            ctx.arc(22, -10, 6, 0, Math.PI * 2);
+            ctx.fill();
+
+            // 8. 부스터 발동 시 푸른 플라즈마 애프터버너 불꽃
+            if (this.isBoosting) {
+                const flameLen = 28 + Math.random() * 24;
+                [-22, 22].forEach(px => {
+                    const fGrad = ctx.createLinearGradient(px, -10, px, -10 + flameLen);
+                    fGrad.addColorStop(0, '#ffffff');
+                    fGrad.addColorStop(0.4, '#00f5d4');
+                    fGrad.addColorStop(1, 'rgba(0, 187, 249, 0)');
+                    ctx.fillStyle = fGrad;
+                    ctx.beginPath();
+                    ctx.moveTo(px - 8, -10);
+                    ctx.lineTo(px + 8, -10);
+                    ctx.lineTo(px, -10 + flameLen);
+                    ctx.closePath();
+                    ctx.fill();
+                });
+            }
+
+            ctx.restore();
+        }
+    };
+
+    // ============================================================================
+    // 7. OBSTACLES (SEA_CREATURES): 바다생물 장애물 AI 패턴 및 2.5D 렌더링
+    // ============================================================================
+    const SEA_CREATURES = {
+        list: [],
+
+        // 스테이지별 바다생물 배치 생성
+        spawnForStage(stageConfig) {
+            this.list = [];
+            const totalSegs = stageConfig.segments;
+            const lanes = [-0.62, 0, 0.62];
+            const step = stageConfig.spawnStep || 10;
+
+            // 시작 65세그먼트 & 결승선 전 50세그먼트는 안전 구역으로 비워둠
+            for (let n = 65; n < totalSegs - 50; n += step) {
+                if (Math.random() > stageConfig.spawnRate * 2.5) continue;
+
+                // 스테이지에 어울리는 바다생물 유형 선택
+                const pool = this.getPoolForStage(stageConfig.id);
+                const type = pool[Math.floor(Math.random() * pool.length)];
+                const lane = lanes[Math.floor(Math.random() * lanes.length)];
+
+                const creature = {
+                    type: type,
+                    z: n * CONFIG.SEGMENT_LENGTH,
+                    x: lane,
+                    baseX: lane,
+                    dir: Math.random() < 0.5 ? -1 : 1,
+                    speed: (0.45 + Math.random() * 0.45) * stageConfig.speedMult,
+                    phase: Math.random() * Math.PI * 2,
+                    width: this.getHitboxWidth(type),
+                    warningPlayed: false
+                };
+
+                this.list.push(creature);
+
+                // 스테이지가 높아질수록 2개 차선을 동시에 막는 패턴 빈도 증가 (최소 1개 차선은 항상 열림)
+                if (stageConfig.doubleLaneChance > 0 && Math.random() < stageConfig.doubleLaneChance) {
+                    const otherLanes = lanes.filter(l => l !== lane);
+                    const secondLane = otherLanes[Math.floor(Math.random() * otherLanes.length)];
+                    const secondType = 'URCHIN';
+                    this.list.push({
+                        type: secondType,
+                        z: n * CONFIG.SEGMENT_LENGTH,
+                        x: secondLane,
+                        baseX: secondLane,
+                        dir: 1,
+                        speed: 0,
+                        phase: Math.random() * Math.PI * 2,
+                        width: this.getHitboxWidth(secondType),
+                        warningPlayed: false
+                    });
+                }
+            }
+        },
+
+        getPoolForStage(stageId) {
+            if (stageId === 1) return ['CRAB', 'URCHIN', 'STARFISH', 'TURTLE'];
+            if (stageId === 2) return ['TURTLE', 'STINGRAY', 'FLYING_FISH', 'SHARK', 'URCHIN'];
+            return ['JELLYFISH', 'ANGLER', 'STINGRAY', 'SHARK', 'URCHIN'];
+        },
+
+        getHitboxWidth(type) {
+            switch (type) {
+                case 'CRAB': return 0.26;
+                case 'TURTLE': return 0.27;
+                case 'STINGRAY': return 0.29;
+                case 'SHARK': return 0.23;
+                case 'FLYING_FISH': return 0.24;
+                case 'JELLYFISH': return 0.25;
+                case 'ANGLER': return 0.27;
+                default: return 0.23; // URCHIN, STARFISH
+            }
+        },
+
+        update(dt) {
+            for (const c of this.list) {
+                c.phase += dt * 4.5;
+                const distToPlayer = c.z - (PLAYER.z + STATE.cameraDepth);
+
+                // 화면 가시거리 내 접근 시 패턴 작동
+                if (distToPlayer > -500 && distToPlayer < CONFIG.DRAW_DISTANCE * CONFIG.SEGMENT_LENGTH) {
+                    switch (c.type) {
+                        case 'TURTLE':
+                        case 'STINGRAY':
+                        case 'JELLYFISH':
+                            // 좌우 횡단 이동형 AI (도로 경계 안쪽에서 이동)
+                            c.x += c.dir * c.speed * dt;
+                            if (c.x > 0.78) { c.x = 0.78; c.dir = -1; }
+                            if (c.x < -0.78) { c.x = -0.78; c.dir = 1; }
+                            break;
+
+                        case 'CRAB':
+                            // 옆걸음 스텝 이동형
+                            c.x = Math.max(-0.78, Math.min(0.78, c.baseX + Math.sin(c.phase * 0.7) * 0.26));
+                            break;
+
+                        case 'SHARK':
+                            // 지느러미 순찰 및 돌발 접근
+                            c.x += c.dir * c.speed * 1.15 * dt;
+                            if (Math.abs(c.x) > 0.78) { c.x = Math.sign(c.x) * 0.78; c.dir *= -1; }
+                            if (distToPlayer < 16000 && !c.warningPlayed) {
+                                c.warningPlayed = true;
+                                SOUND.playWarning();
+                            }
+                            break;
+
+                        case 'FLYING_FISH':
+                            // 수면 위 포물선 점프 돌발 출현형
+                            if (distToPlayer < 18000 && !c.warningPlayed) {
+                                c.warningPlayed = true;
+                                SOUND.playWarning();
+                            }
+                            c.x += c.dir * c.speed * 0.85 * dt;
+                            if (Math.abs(c.x) > 0.78) { c.x = Math.sign(c.x) * 0.78; c.dir *= -1; }
+                            break;
+
+                        default:
+                            // URCHIN, STARFISH, ANGLER: 제자리 위협/맥동
+                            break;
+                    }
+                }
+            }
+        },
+
+        // 2.5D 투영된 바다생물 벡터 아트 렌더링 (크기 확대)
+        drawCreature(ctx, c, screenX, screenY, scale) {
+            const size = Math.max(10, scale * 155000);
+            if (size < 6) return;
+
+            ctx.save();
+            ctx.translate(screenX, screenY);
+
+            // 돌발 출현형(상어, 날치) 원거리 접근 시 경고 느낌표(!) 표시
+            if ((c.type === 'SHARK' || c.type === 'FLYING_FISH') && size < 75 && size > 18) {
+                const pulse = 1 + Math.sin(c.phase * 3) * 0.15;
+                ctx.save();
+                ctx.translate(0, -size * 1.25);
+                ctx.scale(pulse, pulse);
+                ctx.fillStyle = '#ffbe0b';
+                ctx.beginPath();
+                ctx.moveTo(0, -22);
+                ctx.lineTo(18, 12);
+                ctx.lineTo(-18, 12);
+                ctx.closePath();
+                ctx.fill();
+                ctx.fillStyle = '#111';
+                ctx.font = 'bold 20px sans-serif';
+                ctx.textAlign = 'center';
+                ctx.fillText('!', 0, 8);
+                ctx.restore();
+            }
+
+            // 그림자
+            ctx.fillStyle = 'rgba(0, 0, 0, 0.35)';
+            ctx.beginPath();
+            ctx.ellipse(0, 0, size * 0.55, size * 0.14, 0, 0, Math.PI * 2);
+            ctx.fill();
+
+            switch (c.type) {
+                case 'CRAB': {
+                    // 거대 붉은 게
+                    const bob = Math.abs(Math.sin(c.phase * 2)) * size * 0.08;
+                    ctx.translate(0, -size * 0.32 - bob);
+                    // 다리
+                    ctx.strokeStyle = '#d00000';
+                    ctx.lineWidth = Math.max(2, size * 0.06);
+                    for (let i = -1; i <= 1; i += 2) {
+                        ctx.beginPath();
+                        ctx.moveTo(i * size * 0.3, 0);
+                        ctx.lineTo(i * size * 0.58, size * 0.22);
+                        ctx.moveTo(i * size * 0.32, -size * 0.08);
+                        ctx.lineTo(i * size * 0.62, size * 0.08);
+                        ctx.stroke();
+                    }
+                    // 집게발
+                    ctx.fillStyle = '#ff4d00';
+                    ctx.beginPath();
+                    ctx.arc(-size * 0.45, -size * 0.28, size * 0.16, 0, Math.PI * 2);
+                    ctx.arc(size * 0.45, -size * 0.28, size * 0.16, 0, Math.PI * 2);
+                    ctx.fill();
+                    // 등껍질
+                    ctx.fillStyle = '#e63946';
+                    ctx.beginPath();
+                    ctx.ellipse(0, 0, size * 0.42, size * 0.28, 0, 0, Math.PI * 2);
+                    ctx.fill();
+                    // 눈
+                    ctx.fillStyle = '#fff';
+                    ctx.beginPath();
+                    ctx.arc(-size * 0.14, -size * 0.24, size * 0.08, 0, Math.PI * 2);
+                    ctx.arc(size * 0.14, -size * 0.24, size * 0.08, 0, Math.PI * 2);
+                    ctx.fill();
+                    ctx.fillStyle = '#111';
+                    ctx.beginPath();
+                    ctx.arc(-size * 0.14, -size * 0.24, size * 0.04, 0, Math.PI * 2);
+                    ctx.arc(size * 0.14, -size * 0.24, size * 0.04, 0, Math.PI * 2);
+                    ctx.fill();
+                    break;
+                }
+
+                case 'URCHIN': {
+                    // 보라색 가시 성게
+                    ctx.translate(0, -size * 0.34);
+                    const spikes = 12;
+                    ctx.strokeStyle = '#3c096c';
+                    ctx.lineWidth = Math.max(2, size * 0.05);
+                    for (let i = 0; i < spikes; i++) {
+                        const ang = (i / spikes) * Math.PI * 2 + c.phase * 0.2;
+                        ctx.beginPath();
+                        ctx.moveTo(0, 0);
+                        ctx.lineTo(Math.cos(ang) * size * 0.52, Math.sin(ang) * size * 0.52);
+                        ctx.stroke();
+                    }
+                    ctx.fillStyle = '#5a189a';
+                    ctx.beginPath();
+                    ctx.arc(0, 0, size * 0.32, 0, Math.PI * 2);
+                    ctx.fill();
+                    // 경고 눈빛
+                    ctx.fillStyle = '#ffbe0b';
+                    ctx.beginPath();
+                    ctx.arc(-size * 0.1, -size * 0.05, size * 0.06, 0, Math.PI * 2);
+                    ctx.arc(size * 0.1, -size * 0.05, size * 0.06, 0, Math.PI * 2);
+                    ctx.fill();
+                    break;
+                }
+
+                case 'STARFISH': {
+                    // 황금/코랄 불가사리
+                    ctx.translate(0, -size * 0.32);
+                    ctx.rotate(Math.sin(c.phase) * 0.15);
+                    ctx.fillStyle = '#ff7b00';
+                    ctx.beginPath();
+                    for (let i = 0; i < 10; i++) {
+                        const r = (i % 2 === 0) ? size * 0.48 : size * 0.2;
+                        const a = (i * Math.PI / 5) - Math.PI / 2;
+                        if (i === 0) ctx.moveTo(Math.cos(a) * r, Math.sin(a) * r);
+                        else ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+                    }
+                    ctx.closePath();
+                    ctx.fill();
+                    break;
+                }
+
+                case 'TURTLE': {
+                    // 바다거북
+                    ctx.translate(0, -size * 0.28);
+                    const flap = Math.sin(c.phase * 1.5) * 0.25;
+                    ctx.fillStyle = '#52b788';
+                    // 지느러미 발
+                    ctx.beginPath();
+                    ctx.ellipse(-size * 0.45, 0, size * 0.22, size * 0.09, flap, 0, Math.PI * 2);
+                    ctx.ellipse(size * 0.45, 0, size * 0.22, size * 0.09, -flap, 0, Math.PI * 2);
+                    ctx.fill();
+                    // 등껍질
+                    ctx.fillStyle = '#2d6a4f';
+                    ctx.beginPath();
+                    ctx.arc(0, 0, size * 0.38, Math.PI, 0);
+                    ctx.fill();
+                    ctx.fillStyle = '#74c69d';
+                    ctx.beginPath();
+                    ctx.arc(0, -size * 0.12, size * 0.22, Math.PI, 0);
+                    ctx.fill();
+                    break;
+                }
+
+                case 'STINGRAY': {
+                    // 가오리 (물결치는 날개)
+                    const wave = Math.sin(c.phase * 1.8) * size * 0.12;
+                    ctx.translate(0, -size * 0.25);
+                    ctx.fillStyle = '#0077b6';
+                    ctx.beginPath();
+                    ctx.moveTo(0, -size * 0.28);
+                    ctx.quadraticCurveTo(size * 0.55, -size * 0.15 + wave, size * 0.62, size * 0.08 - wave);
+                    ctx.lineTo(0, size * 0.15);
+                    ctx.lineTo(-size * 0.62, size * 0.08 - wave);
+                    ctx.quadraticCurveTo(-size * 0.55, -size * 0.15 + wave, 0, -size * 0.28);
+                    ctx.fill();
+                    break;
+                }
+
+                case 'SHARK': {
+                    // 수면을 가르는 상어 등지느러미
+                    ctx.fillStyle = '#495057';
+                    ctx.beginPath();
+                    ctx.moveTo(-size * 0.28, 0);
+                    ctx.quadraticCurveTo(-size * 0.05, -size * 0.65, size * 0.24, -size * 0.68);
+                    ctx.quadraticCurveTo(size * 0.12, -size * 0.25, size * 0.26, 0);
+                    ctx.closePath();
+                    ctx.fill();
+                    // 물보라
+                    ctx.strokeStyle = '#ffffff';
+                    ctx.lineWidth = Math.max(2, size * 0.04);
+                    ctx.beginPath();
+                    ctx.moveTo(-size * 0.35, 0);
+                    ctx.lineTo(size * 0.35, 0);
+                    ctx.stroke();
+                    break;
+                }
+
+                case 'FLYING_FISH': {
+                    // 공중으로 튀어 오르는 날치
+                    const jumpY = Math.abs(Math.sin(c.phase * 1.3)) * size * 0.65;
+                    ctx.translate(0, -size * 0.25 - jumpY);
+                    ctx.fillStyle = '#00bbf9';
+                    ctx.beginPath();
+                    ctx.ellipse(0, 0, size * 0.36, size * 0.14, 0, 0, Math.PI * 2);
+                    ctx.fill();
+                    // 날개 지느러미
+                    ctx.fillStyle = '#90e0ef';
+                    ctx.beginPath();
+                    ctx.moveTo(0, 0);
+                    ctx.lineTo(-size * 0.48, -size * 0.22);
+                    ctx.lineTo(-size * 0.1, size * 0.05);
+                    ctx.moveTo(0, 0);
+                    ctx.lineTo(size * 0.48, -size * 0.22);
+                    ctx.lineTo(size * 0.1, size * 0.05);
+                    ctx.fill();
+                    break;
+                }
+
+                case 'JELLYFISH':
+                case 'ANGLER': {
+                    // 심해 발광 해파리 / 초롱아귀
+                    const floatY = Math.sin(c.phase * 1.4) * size * 0.15;
+                    ctx.translate(0, -size * 0.48 + floatY);
+                    ctx.shadowColor = '#00f5d4';
+                    ctx.shadowBlur = 18;
+                    ctx.fillStyle = (c.type === 'JELLYFISH') ? '#f72585' : '#00f5d4';
+                    ctx.beginPath();
+                    ctx.arc(0, 0, size * 0.34, Math.PI, 0);
+                    ctx.fill();
+                    // 발광 촉수
+                    ctx.strokeStyle = '#00f5d4';
+                    ctx.lineWidth = Math.max(2, size * 0.04);
+                    for (let i = -2; i <= 2; i++) {
+                        ctx.beginPath();
+                        ctx.moveTo(i * size * 0.11, 0);
+                        ctx.lineTo(i * size * 0.14 + Math.sin(c.phase + i) * 6, size * 0.38);
+                        ctx.stroke();
+                    }
+                    ctx.shadowBlur = 0;
+                    break;
+                }
+            }
+
+            ctx.restore();
+        }
+    };
+
+    // ============================================================================
+    // 8. COLLISION: 플레이어와 바다생물 간 Z축 깊이 및 X축 히트박스 교차 검사
+    // ============================================================================
+    const COLLISION = {
+        check() {
+            if (!PLAYER.alive) return;
+
+            const playerFrontZ = PLAYER.z + STATE.cameraDepth + 120;
+            const playerBackZ = PLAYER.z + STATE.cameraDepth - 80;
+
+            for (const c of SEA_CREATURES.list) {
+                // Z축 깊이 겹침 판정
+                if (c.z >= playerBackZ && c.z <= playerFrontZ) {
+                    // X축 가로 히트박스 교차 검사 (약간의 아케이드 관대함 적용: 0.82)
+                    const combinedHalfW = (PLAYER.width + c.width) * 0.82;
+                    if (Math.abs(PLAYER.x - c.x) < combinedHalfW) {
+                        triggerCrash();
+                        return;
+                    }
+                }
+            }
+        }
+    };
+
+    // ============================================================================
+    // 9. EFFECTS: 파티클(모래, 물보라, 파편), 화면 흔들림, 스피드 라인
+    // ============================================================================
+    const EFFECTS = {
+        particles: [],
+        shakeTime: 0,
+        shakeMagnitude: 0,
+
+        reset() {
+            this.particles = [];
+            this.shakeTime = 0;
+            this.shakeMagnitude = 0;
+        },
+
+        triggerShake(duration, magnitude) {
+            this.shakeTime = duration;
+            this.shakeMagnitude = magnitude;
+        },
+
+        spawnDriveParticles(playerX, steer, isBoosting) {
+            const stage = CONFIG.STAGES[STATE.stageIndex];
+            const isOffroad = Math.abs(playerX) > 1.02;
+            const cx = (CONFIG.WIDTH / 2) + (playerX * CONFIG.WIDTH * 0.28);
+            const cy = CONFIG.HEIGHT - 78;
+
+            // 파티클 색상 결정 (물보라 / 모래먼지 / 부스터 스파크)
+            let color = '#e9c46a';
+            if (stage.theme.isShallowWater || isOffroad) color = '#caf0f8';
+            else if (stage.theme.isTunnel) color = '#00f5d4';
+            if (isBoosting) color = '#00f5d4';
+
+            const count = isBoosting ? 3 : 1;
+            for (let i = 0; i < count; i++) {
+                const side = (Math.random() < 0.5) ? -55 : 55;
+                this.particles.push({
+                    x: cx + side + (Math.random() - 0.5) * 16,
+                    y: cy + (Math.random() - 0.5) * 8,
+                    vx: (Math.random() - 0.5) * 140 - steer * 80,
+                    vy: -40 - Math.random() * 90,
+                    size: (isBoosting ? 7 : 5) + Math.random() * 5,
+                    life: 0.35 + Math.random() * 0.2,
+                    maxLife: 0.55,
+                    color: color
+                });
+            }
+        },
+
+        spawnExplosion(x, y) {
+            const colors = ['#ff595e', '#ffca3a', '#ff924c', '#ffffff', '#00bbf9'];
+            for (let i = 0; i < 65; i++) {
+                const ang = Math.random() * Math.PI * 2;
+                const spd = 120 + Math.random() * 580;
+                this.particles.push({
+                    x: x,
+                    y: y,
+                    vx: Math.cos(ang) * spd,
+                    vy: Math.sin(ang) * spd - 120,
+                    size: 6 + Math.random() * 12,
+                    life: 0.6 + Math.random() * 0.5,
+                    maxLife: 1.1,
+                    color: colors[Math.floor(Math.random() * colors.length)]
+                });
+            }
+        },
+
+        update(dt) {
+            if (this.shakeTime > 0) {
+                this.shakeTime = Math.max(0, this.shakeTime - dt);
+            }
+
+            for (let i = this.particles.length - 1; i >= 0; i--) {
+                const p = this.particles[i];
+                p.x += p.vx * dt;
+                p.y += p.vy * dt;
+                p.vy += 320 * dt; // 중력
+                p.life -= dt;
+                if (p.life <= 0) {
+                    this.particles.splice(i, 1);
+                }
+            }
+        },
+
+        draw(ctx) {
+            // 파티클 렌더링
+            for (const p of this.particles) {
+                const alpha = Math.max(0, p.life / p.maxLife);
+                ctx.fillStyle = p.color;
+                ctx.globalAlpha = alpha;
+                ctx.beginPath();
+                ctx.arc(p.x, p.y, p.size * alpha, 0, Math.PI * 2);
+                ctx.fill();
+            }
+            ctx.globalAlpha = 1;
+
+            // 부스터 발동 시 화면 가장자리 스피드 라인 연출
+            if (STATE.mode === 'PLAYING' && PLAYER.isBoosting) {
+                ctx.save();
+                ctx.strokeStyle = 'rgba(255, 255, 255, 0.45)';
+                ctx.lineWidth = 3;
+                const cx = CONFIG.WIDTH / 2;
+                const cy = CONFIG.HEIGHT * 0.45;
+                for (let i = 0; i < 24; i++) {
+                    const ang = (i / 24) * Math.PI * 2 + (performance.now() * 0.01);
+                    const r1 = 360 + Math.random() * 120;
+                    const r2 = 760;
+                    ctx.beginPath();
+                    ctx.moveTo(cx + Math.cos(ang) * r1, cy + Math.sin(ang) * r1);
+                    ctx.lineTo(cx + Math.cos(ang) * r2, cy + Math.sin(ang) * r2);
+                    ctx.stroke();
+                }
+                ctx.restore();
+            }
+        }
+    };
+
+    // ============================================================================
+    // 10. RENDERER & UI: 2.5D 월드 렌더링 및 아케이드 HUD / 오버레이
+    // ============================================================================
+    const RENDERER = {
+        canvas: document.getElementById('gameCanvas'),
+        ctx: null,
+
+        init() {
+            this.ctx = this.canvas.getContext('2d');
+            this.resize();
+            window.addEventListener('resize', () => this.resize());
+        },
+
+        resize() {
+            // 논리 해상도는 1280x720으로 고정하여 모든 화면 비율에서 일관된 2.5D 투영 유지
+            this.canvas.width = CONFIG.WIDTH;
+            this.canvas.height = CONFIG.HEIGHT;
+        },
+
+        // 사다리꼴 도로 세그먼트 폴리곤 그리기
+        drawPolygon(ctx, x1, y1, x2, y2, x3, y3, x4, y4, color) {
+            ctx.fillStyle = color;
+            ctx.beginPath();
+            ctx.moveTo(x1, y1);
+            ctx.lineTo(x2, y2);
+            ctx.lineTo(x3, y3);
+            ctx.lineTo(x4, y4);
+            ctx.closePath();
+            ctx.fill();
+        },
+
+        // 배경 하늘, 태양, 원거리 바다 및 실루엣 그리기
+        drawBackground(ctx, stageConfig) {
+            const theme = stageConfig.theme;
+            const W = CONFIG.WIDTH;
+            const H = CONFIG.HEIGHT;
+
+            // 1. 하늘 그라데이션
+            const skyGrad = ctx.createLinearGradient(0, 0, 0, H * 0.55);
+            skyGrad.addColorStop(0, theme.skyTop);
+            skyGrad.addColorStop(1, theme.skyBottom);
+            ctx.fillStyle = skyGrad;
+            ctx.fillRect(0, 0, W, H * 0.55);
+
+            // 2. 태양 / 심해 발광체
+            const sunX = W * 0.72 - (TRACK.skyOffset * 180) % W;
+            const sunY = H * 0.22;
+            ctx.save();
+            ctx.fillStyle = theme.sunColor;
+            ctx.shadowColor = theme.sunColor;
+            ctx.shadowBlur = 45;
+            ctx.beginPath();
+            ctx.arc(sunX, sunY, theme.isTunnel ? 42 : 58, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.restore();
+
+            // 3. 배경 구름 또는 심해 부유물
+            if (!theme.isTunnel) {
+                ctx.fillStyle = 'rgba(255, 255, 255, 0.65)';
+                for (let i = 0; i < 5; i++) {
+                    const cx = ((i * 310 - TRACK.skyOffset * 90) % (W + 300) + (W + 300)) % (W + 300) - 150;
+                    const cy = 70 + (i % 3) * 35;
+                    ctx.beginPath();
+                    ctx.arc(cx, cy, 32, 0, Math.PI * 2);
+                    ctx.arc(cx + 28, cy - 8, 38, 0, Math.PI * 2);
+                    ctx.arc(cx + 60, cy, 30, 0, Math.PI * 2);
+                    ctx.fill();
+                }
+
+                // 수평선 푸른 바다
+                const seaGrad = ctx.createLinearGradient(0, H * 0.42, 0, H * 0.55);
+                seaGrad.addColorStop(0, theme.seaFar);
+                seaGrad.addColorStop(1, theme.seaNear);
+                ctx.fillStyle = seaGrad;
+                ctx.fillRect(0, H * 0.42, W, H * 0.14);
+
+                // 원거리 섬/해안 실루엣
+                ctx.fillStyle = 'rgba(0, 119, 182, 0.45)';
+                for (let i = 0; i < 4; i++) {
+                    const ix = ((i * 420 - TRACK.skyOffset * 140) % (W + 400) + (W + 400)) % (W + 400) - 200;
+                    ctx.beginPath();
+                    ctx.ellipse(ix, H * 0.43, 130, 22, 0, Math.PI, 0);
+                    ctx.fill();
+                }
+            } else {
+                // 심해 해저 터널: 심해 물고기 떼 실루엣 및 거품
+                ctx.fillStyle = 'rgba(0, 245, 212, 0.14)';
+                for (let i = 0; i < 14; i++) {
+                    const bx = ((i * 110 - TRACK.skyOffset * 120) % W + W) % W;
+                    const by = 60 + ((i * 73) % 260);
+                    ctx.beginPath();
+                    ctx.arc(bx, by, 4 + (i % 6), 0, Math.PI * 2);
+                    ctx.fill();
+                }
+            }
+        },
+
+        // 도로변 장식 스프라이트 렌더링
+        drawRoadProp(ctx, prop, x, y, scale, roadW) {
+            const s = scale * 130000;
+            if (s < 4) return;
+
+            ctx.save();
+            ctx.translate(x, y);
+
+            if (prop.type === 'PALM_TREE') {
+                // 야자수 기둥
+                ctx.strokeStyle = '#7f4f24';
+                ctx.lineWidth = Math.max(2, s * 0.12);
+                ctx.beginPath();
+                ctx.moveTo(0, 0);
+                ctx.quadraticCurveTo(s * 0.12, -s * 0.6, 0, -s * 1.25);
+                ctx.stroke();
+                // 야자수 잎
+                ctx.fillStyle = '#2b9348';
+                for (let i = 0; i < 5; i++) {
+                    const ang = (i / 5) * Math.PI * 2;
+                    ctx.beginPath();
+                    ctx.ellipse(
+                        Math.cos(ang) * s * 0.35,
+                        -s * 1.25 + Math.sin(ang) * s * 0.15,
+                        s * 0.38, s * 0.1, ang, 0, Math.PI * 2
+                    );
+                    ctx.fill();
+                }
+            } else if (prop.type === 'UMBRELLA') {
+                // 해변 파라솔
+                ctx.strokeStyle = '#ffffff';
+                ctx.lineWidth = Math.max(2, s * 0.05);
+                ctx.beginPath();
+                ctx.moveTo(0, 0);
+                ctx.lineTo(0, -s * 0.65);
+                ctx.stroke();
+
+                ctx.fillStyle = prop.color;
+                ctx.beginPath();
+                ctx.arc(0, -s * 0.65, s * 0.45, Math.PI, 0);
+                ctx.fill();
+            } else if (prop.type === 'BUOY') {
+                // 해상 부표
+                ctx.fillStyle = '#ff595e';
+                ctx.beginPath();
+                ctx.arc(0, -s * 0.25, s * 0.26, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.fillStyle = '#ffffff';
+                ctx.fillRect(-s * 0.24, -s * 0.3, s * 0.48, s * 0.09);
+            } else if (prop.type === 'PALM_ISLAND') {
+                // 작은 모래섬과 야자수
+                ctx.fillStyle = '#f4d58d';
+                ctx.beginPath();
+                ctx.ellipse(0, 0, s * 0.85, s * 0.18, 0, Math.PI, 0);
+                ctx.fill();
+                ctx.strokeStyle = '#7f4f24';
+                ctx.lineWidth = Math.max(2, s * 0.1);
+                ctx.beginPath();
+                ctx.moveTo(0, -s * 0.1);
+                ctx.lineTo(0, -s * 1.1);
+                ctx.stroke();
+                ctx.fillStyle = '#55a630';
+                ctx.beginPath();
+                ctx.arc(0, -s * 1.1, s * 0.4, 0, Math.PI * 2);
+                ctx.fill();
+            } else if (prop.type === 'GLOW_CORAL') {
+                // 심해 발광 산호
+                ctx.fillStyle = prop.color;
+                ctx.shadowColor = prop.color;
+                ctx.shadowBlur = 12;
+                ctx.beginPath();
+                ctx.arc(0, -s * 0.35, s * 0.28, 0, Math.PI * 2);
+                ctx.arc(-s * 0.22, -s * 0.22, s * 0.18, 0, Math.PI * 2);
+                ctx.arc(s * 0.22, -s * 0.22, s * 0.18, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.shadowBlur = 0;
+            } else if (prop.type === 'TUNNEL_ARCH') {
+                // 해저 유리 터널 네온 아치 구조물
+                const archW = roadW * 1.15;
+                const archH = archW * 0.62;
+                ctx.strokeStyle = 'rgba(0, 245, 212, 0.32)';
+                ctx.lineWidth = Math.max(2, s * 0.07);
+                ctx.beginPath();
+                ctx.arc(0, 0, archW, Math.PI, 0);
+                ctx.stroke();
+            }
+
+            ctx.restore();
+        },
+
+        // 전체 2.5D 씬 렌더링 메인 파이프라인
+        render() {
+            const ctx = this.ctx;
+            const W = CONFIG.WIDTH;
+            const H = CONFIG.HEIGHT;
+            const stageConfig = CONFIG.STAGES[STATE.stageIndex];
+
+            ctx.save();
+
+            // 충돌 시 화면 흔들림(Screen Shake) 적용
+            if (EFFECTS.shakeTime > 0) {
+                const mag = EFFECTS.shakeMagnitude * (EFFECTS.shakeTime / 0.45);
+                ctx.translate((Math.random() - 0.5) * mag, (Math.random() - 0.5) * mag);
+            }
+
+            // FOV 동적 계산 (부스터 시 시야각 확장으로 속도감 극대화)
+            const targetFov = PLAYER.isBoosting ? CONFIG.BOOST_FOV : CONFIG.BASE_FOV;
+            STATE.fov += (targetFov - STATE.fov) * 0.12;
+            STATE.cameraDepth = 1 / Math.tan((STATE.fov / 2) * Math.PI / 180);
+
+            // 1. 배경 렌더링
+            this.drawBackground(ctx, stageConfig);
+
+            // 2. 2.5D 세그먼트 전방 투영 계산
+            const baseSegment = TRACK.findSegment(PLAYER.z);
+            const basePercent = (PLAYER.z % CONFIG.SEGMENT_LENGTH) / CONFIG.SEGMENT_LENGTH;
+            const playerSegment = TRACK.findSegment(PLAYER.z + STATE.cameraDepth);
+            const playerPercent = ((PLAYER.z + STATE.cameraDepth) % CONFIG.SEGMENT_LENGTH) / CONFIG.SEGMENT_LENGTH;
+            const playerY = playerSegment.p1.world.y + (playerSegment.p2.world.y - playerSegment.p1.world.y) * playerPercent;
+
+            let maxy = H;
+            let x = 0;
+            let dx = -(baseSegment.curve * basePercent);
+
+            // 얕은 바다 스테이지 물결 출렁임 오프셋
+            const wavePhase = performance.now() * 0.004;
+
+            for (let n = 0; n < CONFIG.DRAW_DISTANCE; n++) {
+                const segIdx = (baseSegment.index + n) % TRACK.segments.length;
+                const seg = TRACK.segments[segIdx];
+                const looped = seg.index < baseSegment.index;
+                const zOffset = looped ? TRACK.trackLength : 0;
+
+                seg.clip = maxy;
+
+                TRACK.project(seg.p1, (PLAYER.x * CONFIG.ROAD_WIDTH) - x, playerY + CONFIG.CAMERA_HEIGHT, PLAYER.z - zOffset, STATE.cameraDepth, W, H, CONFIG.ROAD_WIDTH);
+                TRACK.project(seg.p2, (PLAYER.x * CONFIG.ROAD_WIDTH) - x - dx, playerY + CONFIG.CAMERA_HEIGHT, PLAYER.z - zOffset, STATE.cameraDepth, W, H, CONFIG.ROAD_WIDTH);
+
+                x += dx;
+                dx += seg.curve;
+
+                // 카메라 뒤거나 언덕 너머로 가려진 세그먼트 스킵
+                if ((seg.p1.camera.z <= STATE.cameraDepth) || (seg.p2.screen.y >= seg.p1.screen.y) || (seg.p2.screen.y >= maxy)) {
+                    continue;
+                }
+
+                const p1 = seg.p1.screen;
+                const p2 = seg.p2.screen;
+
+                // 지면(모래사장 / 얕은 바다 / 심해 해저) 렌더링
+                ctx.fillStyle = seg.color.grass;
+                ctx.fillRect(0, p2.y, W, p1.y - p2.y);
+
+                // 얕은 바다 스테이지 반짝이는 물결 하이라이트
+                if (stageConfig.theme.isShallowWater && n % 4 === 0) {
+                    const shimmer = Math.sin(wavePhase + n * 0.3) * 40;
+                    ctx.fillStyle = 'rgba(255, 255, 255, 0.25)';
+                    ctx.fillRect(p1.x - p1.w * 2.2 + shimmer, p2.y, p1.w * 0.5, Math.max(1, (p1.y - p2.y) * 0.4));
+                    ctx.fillRect(p1.x + p1.w * 1.7 - shimmer, p2.y, p1.w * 0.5, Math.max(1, (p1.y - p2.y) * 0.4));
+                }
+
+                // 도로 연석(Rumble Strips)
+                const r1 = p1.w / 7;
+                const r2 = p2.w / 7;
+                this.drawPolygon(ctx, p1.x - p1.w - r1, p1.y, p1.x - p1.w, p1.y, p2.x - p2.w, p2.y, p2.x - p2.w - r2, p2.y, seg.color.rumble);
+                this.drawPolygon(ctx, p1.x + p1.w + r1, p1.y, p1.x + p1.w, p1.y, p2.x + p2.w, p2.y, p2.x + p2.w + r2, p2.y, seg.color.rumble);
+
+                // 메인 도로 노면
+                this.drawPolygon(ctx, p1.x - p1.w, p1.y, p1.x + p1.w, p1.y, p2.x + p2.w, p2.y, p2.x - p2.w, p2.y, seg.color.road);
+
+                // 3차선 중앙 점선 마커
+                if (seg.color.lane) {
+                    const l1 = p1.w / 36;
+                    const l2 = p2.w / 36;
+                    const lanew1 = p1.w * 2 / CONFIG.LANES;
+                    const lanew2 = p2.w * 2 / CONFIG.LANES;
+                    let lanex1 = p1.x - p1.w + lanew1;
+                    let lanex2 = p2.x - p2.w + lanew2;
+                    for (let lane = 1; lane < CONFIG.LANES; lanex1 += lanew1, lanex2 += lanew2, lane++) {
+                        this.drawPolygon(ctx, lanex1 - l1 / 2, p1.y, lanex1 + l1 / 2, p1.y, lanex2 + l2 / 2, p2.y, lanex2 - l2 / 2, p2.y, seg.color.lane);
+                    }
+                }
+
+                maxy = p2.y;
+            }
+
+            // 3. 원거리에서 근거리 역순(Painter's Algorithm)으로 도로변 장식 및 바다생물 장애물 렌더링
+            for (let n = CONFIG.DRAW_DISTANCE - 1; n > 0; n--) {
+                const segIdx = (baseSegment.index + n) % TRACK.segments.length;
+                const seg = TRACK.segments[segIdx];
+                const segZMin = seg.index * CONFIG.SEGMENT_LENGTH;
+                const segZMax = segZMin + CONFIG.SEGMENT_LENGTH;
+
+                // 도로변 장식 스프라이트 그리기
+                for (const prop of seg.props) {
+                    const propX = seg.p1.screen.x + (seg.p1.screen.scale * prop.offset * CONFIG.ROAD_WIDTH * W / 2);
+                    const propY = seg.p1.screen.y;
+                    if (propY <= seg.clip) {
+                        this.drawRoadProp(ctx, prop, propX, propY, seg.p1.screen.scale, seg.p1.screen.w);
+                    }
+                }
+
+                // 현재 세그먼트 구간에 위치한 바다생물 장애물 그리기
+                for (const c of SEA_CREATURES.list) {
+                    if (c.z >= segZMin && c.z < segZMax) {
+                        const spriteX = seg.p1.screen.x + (seg.p1.screen.scale * c.x * CONFIG.ROAD_WIDTH * W / 2);
+                        const spriteY = seg.p1.screen.y;
+                        if (spriteY <= seg.clip) {
+                            SEA_CREATURES.drawCreature(ctx, c, spriteX, spriteY, seg.p1.screen.scale);
+                        }
+                    }
+                }
+            }
+
+            // 4. 플레이어 차량 렌더링
+            const playerScreenX = (W / 2);
+            const playerScreenY = H - 72;
+            PLAYER.draw(ctx, playerScreenX, playerScreenY, 1);
+
+            // 5. 파티클 및 스피드 라인 이펙트 렌더링
+            EFFECTS.draw(ctx);
+
+            ctx.restore();
+
+            // 6. 상단/하단 HUD 및 게임 상태 오버레이 UI 렌더링
+            this.drawHUD(ctx);
+            if (STATE.mode !== 'PLAYING') {
+                this.drawOverlay(ctx);
+            }
+        },
+
+        // 아케이드 상단/하단 HUD 렌더링
+        drawHUD(ctx) {
+            const W = CONFIG.WIDTH;
+            const H = CONFIG.HEIGHT;
+            const stageConfig = CONFIG.STAGES[STATE.stageIndex];
+
+            ctx.save();
+
+            // 상단 HUD 반투명 패널
+            ctx.fillStyle = 'rgba(9, 13, 22, 0.72)';
+            ctx.beginPath();
+            ctx.roundRect(24, 18, W - 48, 76, 16);
+            ctx.fill();
+            ctx.strokeStyle = 'rgba(255, 255, 255, 0.18)';
+            ctx.lineWidth = 2;
+            ctx.stroke();
+
+            // 좌측: 스테이지 이름 및 진행률 게이지 바
+            ctx.fillStyle = '#00f5d4';
+            ctx.font = 'bold 20px "Noto Sans KR", sans-serif';
+            ctx.textAlign = 'left';
+            ctx.fillText(stageConfig.name, 46, 48);
+
+            const finishZ = (TRACK.segments.length - 16) * CONFIG.SEGMENT_LENGTH;
+            const progress = Math.max(0, Math.min(1, PLAYER.z / finishZ));
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.2)';
+            ctx.beginPath();
+            ctx.roundRect(46, 58, 280, 14, 7);
+            ctx.fill();
+
+            ctx.fillStyle = '#ffbe0b';
+            ctx.beginPath();
+            ctx.roundRect(46, 58, 280 * progress, 14, 7);
+            ctx.fill();
+
+            // 깃발 아이콘 텍스트
+            ctx.fillStyle = '#ffffff';
+            ctx.font = 'bold 14px "Chakra Petch", sans-serif';
+            ctx.fillText(`${Math.floor(progress * 100)}% 🏁`, 334, 70);
+
+            // 중앙: 제한 시간 카운트다운 타이머
+            const isLowTime = STATE.timeLeft <= 8.0 && STATE.mode === 'PLAYING';
+            ctx.textAlign = 'center';
+            ctx.fillStyle = '#adb5bd';
+            ctx.font = 'bold 14px "Chakra Petch", sans-serif';
+            ctx.fillText('TIME LEFT', W / 2, 38);
+
+            ctx.fillStyle = isLowTime ? '#ff4d6d' : '#ffffff';
+            ctx.font = 'italic 900 42px "Chakra Petch", sans-serif';
+            ctx.fillText(Math.max(0, STATE.timeLeft).toFixed(1), W / 2, 78);
+
+            // 우측: 현재 점수 및 최고 점수
+            ctx.textAlign = 'right';
+            ctx.fillStyle = '#adb5bd';
+            ctx.font = 'bold 14px "Chakra Petch", sans-serif';
+            ctx.fillText(`BEST : ${Math.floor(Math.max(STATE.bestScore, STATE.score)).toLocaleString()}`, W - 46, 40);
+
+            ctx.fillStyle = '#ffbe0b';
+            ctx.font = 'italic 900 32px "Chakra Petch", sans-serif';
+            ctx.fillText(`SCORE ${Math.floor(STATE.score).toLocaleString()}`, W - 46, 76);
+
+            // 하단 우측: 속도계(km/h) & 부스터 게이지 바
+            if (STATE.mode === 'PLAYING') {
+                const boxW = 290;
+                const boxH = 92;
+                const bx = W - boxW - 24;
+                const by = H - boxH - 22;
+
+                ctx.fillStyle = 'rgba(9, 13, 22, 0.78)';
+                ctx.beginPath();
+                ctx.roundRect(bx, by, boxW, boxH, 16);
+                ctx.fill();
+                ctx.strokeStyle = PLAYER.isBoosting ? '#00f5d4' : 'rgba(255, 255, 255, 0.2)';
+                ctx.lineWidth = 2;
+                ctx.stroke();
+
+                // 속도계 수치
+                const kmh = Math.floor((PLAYER.speed / CONFIG.MAX_SPEED) * 210);
+                ctx.textAlign = 'right';
+                ctx.fillStyle = PLAYER.isBoosting ? '#00f5d4' : '#ffffff';
+                ctx.font = 'italic 900 38px "Chakra Petch", sans-serif';
+                ctx.fillText(`${kmh}`, bx + boxW - 72, by + 44);
+
+                ctx.fillStyle = '#adb5bd';
+                ctx.font = 'bold 16px "Chakra Petch", sans-serif';
+                ctx.fillText('KM/H', bx + boxW - 20, by + 44);
+
+                // 부스터 게이지 바
+                ctx.textAlign = 'left';
+                ctx.fillStyle = PLAYER.isBoosting ? '#00f5d4' : '#ff9f1c';
+                ctx.font = 'bold 14px "Chakra Petch", sans-serif';
+                ctx.fillText(PLAYER.isBoosting ? '🔥 BOOST ACTIVE!' : 'BOOST [SPACE]', bx + 20, by + 64);
+
+                ctx.fillStyle = 'rgba(255, 255, 255, 0.18)';
+                ctx.beginPath();
+                ctx.roundRect(bx + 20, by + 70, boxW - 40, 12, 6);
+                ctx.fill();
+
+                const bRatio = PLAYER.boostGauge / CONFIG.BOOST_MAX;
+                ctx.fillStyle = PLAYER.isBoosting ? '#00f5d4' : (PLAYER.boostGauge >= CONFIG.BOOST_MIN_START ? '#ff9f1c' : '#6c757d');
+                ctx.beginPath();
+                ctx.roundRect(bx + 20, by + 70, (boxW - 40) * bRatio, 12, 6);
+                ctx.fill();
+            }
+
+            ctx.restore();
+        },
+
+        // 타이틀, 스테이지 클리어, 게임 오버, 최종 승리 화면 오버레이
+        drawOverlay(ctx) {
+            const W = CONFIG.WIDTH;
+            const H = CONFIG.HEIGHT;
+
+            ctx.save();
+            ctx.fillStyle = 'rgba(5, 10, 20, 0.72)';
+            ctx.fillRect(0, 0, W, H);
+
+            // 중앙 카드 패널
+            const cardW = 740;
+            const cardH = 440;
+            const cx = (W - cardW) / 2;
+            const cy = (H - cardH) / 2 + 15;
+
+            ctx.fillStyle = 'rgba(16, 24, 40, 0.92)';
+            ctx.beginPath();
+            ctx.roundRect(cx, cy, cardW, cardH, 24);
+            ctx.fill();
+            ctx.strokeStyle = '#00bbf9';
+            ctx.lineWidth = 3;
+            ctx.stroke();
+
+            ctx.textAlign = 'center';
+
+            if (STATE.mode === 'TITLE') {
+                ctx.fillStyle = '#00f5d4';
+                ctx.font = 'bold 22px "Chakra Petch", sans-serif';
+                ctx.fillText('2.5D ARCADE COASTAL RACER', W / 2, cy + 64);
+
+                ctx.fillStyle = '#ffffff';
+                ctx.font = '900 56px "Black Han Sans", "Noto Sans KR", sans-serif';
+                ctx.fillText('해양 비치 레이싱', W / 2, cy + 128);
+
+                ctx.fillStyle = '#ffbe0b';
+                ctx.font = 'bold 20px "Noto Sans KR", sans-serif';
+                ctx.fillText('해변 → 얕은 바다 → 심해 해저 터널 3단계 주파!', W / 2, cy + 174);
+
+                // 조작법 안내 박스
+                ctx.fillStyle = 'rgba(255, 255, 255, 0.08)';
+                ctx.beginPath();
+                ctx.roundRect(cx + 60, cy + 202, cardW - 120, 115, 14);
+                ctx.fill();
+
+                ctx.fillStyle = '#e0fbfc';
+                ctx.font = 'bold 19px "Noto Sans KR", sans-serif';
+                ctx.fillText('🚗 자동 가속 주행   |   ◀ ▶ (A / D) : 좌우 회피 조향', W / 2, cy + 244);
+                ctx.fillText('🔥 SPACE : 부스터 가속   |   🦀 바다생물 충돌 시 즉사!', W / 2, cy + 286);
+
+                this.drawPulsePrompt(ctx, '▶ SPACE 또는 화면을 클릭하여 레이스 시작 ◀', W / 2, cy + 378, '#00f5d4');
+
+            } else if (STATE.mode === 'STAGE_CLEAR') {
+                const clearedStage = CONFIG.STAGES[STATE.stageIndex];
+                ctx.fillStyle = '#00f5d4';
+                ctx.font = '900 50px "Chakra Petch", "Noto Sans KR", sans-serif';
+                ctx.fillText('STAGE CLEAR!', W / 2, cy + 88);
+
+                ctx.fillStyle = '#ffffff';
+                ctx.font = 'bold 26px "Noto Sans KR", sans-serif';
+                ctx.fillText(`${clearedStage.name} 완주 성공!`, W / 2, cy + 144);
+
+                ctx.fillStyle = '#ffbe0b';
+                ctx.font = 'bold 24px "Chakra Petch", "Noto Sans KR", sans-serif';
+                ctx.fillText(`잔여 시간 보너스 : +${STATE.lastTimeBonus.toLocaleString()} PTS`, W / 2, cy + 215);
+
+                ctx.fillStyle = '#e0fbfc';
+                ctx.font = 'bold 26px "Chakra Petch", sans-serif';
+                ctx.fillText(`현재 누적 점수 : ${Math.floor(STATE.score).toLocaleString()}`, W / 2, cy + 265);
+
+                this.drawPulsePrompt(ctx, '▶ SPACE / 클릭으로 다음 스테이지 진출 ◀', W / 2, cy + 365, '#ffbe0b');
+
+            } else if (STATE.mode === 'GAMEOVER') {
+                ctx.fillStyle = '#ff4d6d';
+                ctx.font = '900 54px "Chakra Petch", "Noto Sans KR", sans-serif';
+                ctx.fillText('GAME OVER', W / 2, cy + 92);
+
+                const reasonText = (STATE.deathReason === 'TIMEOUT')
+                    ? '⏰ 제한 시간이 초과되었습니다!'
+                    : '💥 바다생물과 충돌하여 차량이 파손되었습니다!';
+
+                ctx.fillStyle = '#ffd166';
+                ctx.font = 'bold 24px "Noto Sans KR", sans-serif';
+                ctx.fillText(reasonText, W / 2, cy + 160);
+
+                ctx.fillStyle = '#ffffff';
+                ctx.font = 'bold 22px "Noto Sans KR", sans-serif';
+                ctx.fillText(`최종 기록 점수 : ${Math.floor(STATE.score).toLocaleString()} PTS`, W / 2, cy + 225);
+
+                ctx.fillStyle = '#adb5bd';
+                ctx.font = '18px "Noto Sans KR", sans-serif';
+                ctx.fillText('현재 스테이지의 처음 위치부터 다시 도전합니다.', W / 2, cy + 272);
+
+                this.drawPulsePrompt(ctx, '↻ R키 또는 클릭으로 스테이지 즉시 재시작', W / 2, cy + 365, '#00f5d4');
+
+            } else if (STATE.mode === 'VICTORY') {
+                ctx.fillStyle = '#ffbe0b';
+                ctx.font = '900 52px "Chakra Petch", "Noto Sans KR", sans-serif';
+                ctx.fillText('🏆 ALL STAGES CLEAR! 🏆', W / 2, cy + 88);
+
+                ctx.fillStyle = '#00f5d4';
+                ctx.font = 'bold 24px "Noto Sans KR", sans-serif';
+                ctx.fillText('해변부터 심해 해저 터널까지 모든 코스를 제패했습니다!', W / 2, cy + 145);
+
+                ctx.fillStyle = '#ffffff';
+                ctx.font = 'bold 28px "Chakra Petch", "Noto Sans KR", sans-serif';
+                ctx.fillText(`최종 점수 : ${Math.floor(STATE.score).toLocaleString()} PTS`, W / 2, cy + 215);
+                ctx.fillText(`총 완주 시간 : ${STATE.totalElapsedTime.toFixed(2)} 초`, W / 2, cy + 262);
+
+                ctx.fillStyle = '#ffd166';
+                ctx.font = 'bold 20px "Chakra Petch", "Noto Sans KR", sans-serif';
+                const bestTimeStr = STATE.bestTime ? `${STATE.bestTime.toFixed(2)}초` : '-';
+                ctx.fillText(`역대 최고 점수 : ${STATE.bestScore.toLocaleString()}   |   최단 완주 기록 : ${bestTimeStr}`, W / 2, cy + 312);
+
+                this.drawPulsePrompt(ctx, '▶ R키 또는 클릭으로 새 레이스 도전 ◀', W / 2, cy + 382, '#00f5d4');
+            }
+
+            ctx.restore();
+        },
+
+        drawPulsePrompt(ctx, text, x, y, color) {
+            const alpha = 0.65 + Math.sin(performance.now() * 0.006) * 0.35;
+            ctx.save();
+            ctx.globalAlpha = alpha;
+            ctx.fillStyle = color;
+            ctx.font = 'bold 24px "Noto Sans KR", sans-serif';
+            ctx.fillText(text, x, y);
+            ctx.restore();
+        }
+    };
+
+    // ============================================================================
+    // 11. GAME FLOW CONTROLLERS: 스테이지 시작, 충돌, 클리어, 재시작 처리
+    // ============================================================================
+    function initStage(stageIdx) {
+        STATE.stageIndex = stageIdx;
+        const stageConfig = CONFIG.STAGES[stageIdx];
+        STATE.timeLeft = stageConfig.timeLimit;
+        STATE.deathReason = '';
+        STATE.stageStartScore = STATE.score;
+
+        TRACK.build(stageConfig);
+        SEA_CREATURES.spawnForStage(stageConfig);
+        PLAYER.reset();
+        EFFECTS.reset();
+        STATE.mode = 'PLAYING';
+    }
+
+    function startNewGame() {
+        STATE.score = 0;
+        STATE.totalElapsedTime = 0;
+        initStage(0);
+    }
+
+    function restartCurrentStage() {
+        // 사망 시 해당 스테이지 시작 점수로 복원 후 처음부터 재시작
+        STATE.score = STATE.stageStartScore;
+        initStage(STATE.stageIndex);
+    }
+
+    function advanceNextStage() {
+        if (STATE.stageIndex + 1 < CONFIG.STAGES.length) {
+            initStage(STATE.stageIndex + 1);
+        } else {
+            STATE.mode = 'VICTORY';
+        }
+    }
+
+    function triggerCrash() {
+        if (!PLAYER.alive || STATE.mode !== 'PLAYING') return;
+        PLAYER.alive = false;
+        STATE.deathReason = 'CRASH';
+        STATE.mode = 'GAMEOVER';
+
+        SOUND.playCrash();
+        EFFECTS.triggerShake(0.45, 28);
+        EFFECTS.spawnExplosion(CONFIG.WIDTH / 2, CONFIG.HEIGHT - 95);
+        STATE.saveBest();
+    }
+
+    function onStageClear() {
+        if (STATE.mode !== 'PLAYING') return;
+        SOUND.playStageClear();
+
+        // 잔여 시간 보너스 계산
+        STATE.lastTimeBonus = Math.floor(Math.max(0, STATE.timeLeft) * 150);
+        STATE.score += STATE.lastTimeBonus;
+
+        if (STATE.stageIndex + 1 < CONFIG.STAGES.length) {
+            STATE.mode = 'STAGE_CLEAR';
+            STATE.saveBest();
+        } else {
+            // 전체 3스테이지 최종 완주
+            STATE.mode = 'VICTORY';
+            if (STATE.bestTime === null || STATE.totalElapsedTime < STATE.bestTime) {
+                STATE.bestTime = STATE.totalElapsedTime;
+            }
+            STATE.saveBest();
+        }
+    }
+
+    // ============================================================================
+    // 12. LOOP: requestAnimationFrame 메인 업데이트 및 렌더링 루프
+    // ============================================================================
+    let lastTimestamp = 0;
+
+    function update(dt) {
+        EFFECTS.update(dt);
+
+        if (STATE.mode === 'PLAYING') {
+            STATE.timeLeft -= dt;
+            STATE.totalElapsedTime += dt;
+
+            if (STATE.timeLeft <= 0) {
+                STATE.timeLeft = 0;
+                STATE.deathReason = 'TIMEOUT';
+                STATE.mode = 'GAMEOVER';
+                SOUND.playCrash();
+                STATE.saveBest();
+                return;
+            }
+
+            PLAYER.update(dt);
+            SEA_CREATURES.update(dt);
+            COLLISION.check();
+        } else if (STATE.mode === 'TITLE') {
+            // 타이틀 화면 배경 데모 자동 주행 연출
+            PLAYER.z += 5200 * dt;
+            if (PLAYER.z >= TRACK.trackLength) PLAYER.z -= TRACK.trackLength;
+            const seg = TRACK.findSegment(PLAYER.z);
+            TRACK.skyOffset += seg.curve * dt * 0.15;
+            SEA_CREATURES.update(dt);
+        }
+    }
+
+    function gameLoop(timestamp) {
+        if (!lastTimestamp) lastTimestamp = timestamp;
+        // 탭 전환 시 프레임 점프로 인한 물리/충돌 오류 방지를 위해 dt 최대 0.05초 제한
+        const dt = Math.min(0.05, (timestamp - lastTimestamp) / 1000);
+        lastTimestamp = timestamp;
+
+        update(dt);
+        RENDERER.render();
+
+        requestAnimationFrame(gameLoop);
+    }
+
+    // 애플리케이션 초기화 및 시작
+    window.onload = function () {
+        STATE.loadBest();
+        INPUT.init();
+        RENDERER.init();
+
+        // 타이틀 화면 데모용 1스테이지 배경 트랙 빌드
+        TRACK.build(CONFIG.STAGES[0]);
+        SEA_CREATURES.spawnForStage(CONFIG.STAGES[0]);
+
+        requestAnimationFrame(gameLoop);
+    };
+    </script>
+</body>
+</html>
