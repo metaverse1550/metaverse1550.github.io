@@ -1,0 +1,1990 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>그림자 검귀 — 2.5D 쿼터뷰 액션 RPG</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;800&family=Noto+Sans+KR:wght@400;500;700;900&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg-void: #07080c;
+      --panel-bg: rgba(12, 14, 22, 0.84);
+      --border-gold: rgba(212, 175, 55, 0.35);
+      --crimson: #e11d48;
+      --crimson-glow: rgba(225, 29, 72, 0.45);
+    }
+    * { box-sizing: border-box; user-select: none; -webkit-user-select: none; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: var(--bg-void);
+      color: #f4f4f6;
+      font-family: 'Noto Sans KR', system-ui, -apple-system, sans-serif;
+    }
+    .font-display { font-family: 'Cinzel', 'Noto Sans KR', serif; }
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      cursor: crosshair;
+    }
+    .glass-panel {
+      background: var(--panel-bg);
+      backdrop-filter: blur(10px);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+    }
+    .skill-slot {
+      position: relative;
+      width: 58px;
+      height: 58px;
+      border-radius: 12px;
+      background: rgba(15, 18, 28, 0.92);
+      border: 1.5px solid rgba(255, 255, 255, 0.16);
+      overflow: hidden;
+      transition: transform 0.12s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+    }
+    .skill-slot.ready {
+      border-color: rgba(244, 63, 94, 0.72);
+      box-shadow: 0 0 14px rgba(225, 29, 72, 0.25);
+    }
+    .skill-slot.targeting {
+      border-color: #fbbf24;
+      box-shadow: 0 0 18px rgba(251, 191, 36, 0.65);
+      transform: translateY(-3px) scale(1.04);
+    }
+    .skill-slot.active-buff {
+      border-color: #38bdf8;
+      box-shadow: 0 0 18px rgba(56, 189, 248, 0.65);
+    }
+    .cd-overlay {
+      position: absolute;
+      inset: 0;
+      background: rgba(4, 6, 11, 0.78);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 800;
+      font-size: 14px;
+      color: #fde68a;
+    }
+    .upgrade-btn {
+      background: linear-gradient(135deg, rgba(30, 34, 48, 0.95), rgba(16, 18, 27, 0.95));
+      border: 1px solid rgba(212, 175, 55, 0.3);
+      transition: all 0.15s ease;
+    }
+    .upgrade-btn:hover:not(:disabled) {
+      border-color: #fbbf24;
+      transform: translateY(-1px);
+      box-shadow: 0 4px 14px rgba(251, 191, 36, 0.2);
+    }
+    .upgrade-btn:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+    @keyframes pulseGlow {
+      0%, 100% { box-shadow: 0 0 10px rgba(244, 63, 94, 0.45); }
+      50% { box-shadow: 0 0 22px rgba(244, 63, 94, 0.95); }
+    }
+    .passive-ready {
+      animation: pulseGlow 1.1s infinite;
+      border-color: #fb7185 !important;
+      color: #ffe4e6 !important;
+    }
+  </style>
+</head>
+<body>
+  <div id="app" class="relative w-full h-full overflow-hidden">
+    <!-- Main 2.5D Quarter-View Canvas -->
+    <canvas id="gameCanvas" oncontextmenu="return false;"></canvas>
+
+    <!-- Top HUD: Stage & Boss HP -->
+    <div class="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 flex flex-col items-center gap-2 w-[92%] max-w-2xl z-20">
+      <div class="glass-panel rounded-full px-5 py-1.5 flex items-center gap-4 text-xs sm:text-sm">
+        <span class="font-display font-extrabold tracking-wider text-amber-300" id="hudStage">STAGE 1 / 12</span>
+        <span class="text-zinc-500">|</span>
+        <span class="text-zinc-200 font-medium" id="hudStageName">붉은 안개의 외곽</span>
+        <span class="text-zinc-500">|</span>
+        <span class="text-rose-300 font-semibold" id="hudEnemiesLeft">남은 적: 0</span>
+      </div>
+
+      <!-- Stage Dots -->
+      <div id="hudStageDots" class="flex items-center gap-1.5"></div>
+
+      <!-- Boss HP Bar (Visible on Boss Stages) -->
+      <div id="bossHud" class="hidden w-full glass-panel rounded-xl px-4 py-2 border border-rose-500/40">
+        <div class="flex justify-between items-center text-xs mb-1">
+          <span class="font-bold text-rose-300 tracking-wide" id="bossName">BOSS</span>
+          <span class="font-mono text-zinc-200" id="bossHpText">0 / 0</span>
+        </div>
+        <div class="w-full h-3 rounded-full bg-zinc-900 overflow-hidden border border-white/10">
+          <div id="bossHpFill" class="h-full bg-gradient-to-r from-rose-700 via-red-500 to-amber-400 transition-all duration-100" style="width:100%"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Top Right: Controls & Sound / Shop Toggle -->
+    <div class="absolute top-3 right-3 flex items-center gap-2 z-20">
+      <button id="btnToggleShop" class="glass-panel rounded-lg px-3 py-2 text-xs font-bold text-amber-300 hover:border-amber-400 transition cursor-pointer">
+        강화 (G)
+      </button>
+      <button id="btnSound" class="glass-panel rounded-lg px-3 py-2 text-xs font-bold text-zinc-200 hover:border-zinc-400 transition cursor-pointer">
+        SFX: ON
+      </button>
+      <button id="btnRestartTop" class="glass-panel rounded-lg px-3 py-2 text-xs font-bold text-rose-300 hover:border-rose-400 transition cursor-pointer">
+        재시작
+      </button>
+    </div>
+
+    <!-- Target / Skill Indicator Toast -->
+    <div id="statusToast" class="pointer-events-none absolute top-24 left-1/2 -translate-x-1/2 glass-panel rounded-full px-4 py-1 text-xs font-semibold text-amber-200 opacity-0 transition-opacity duration-200 z-20"></div>
+
+    <!-- Upgrade Drawer (Left Side) -->
+    <div id="upgradePanel" class="hidden absolute top-16 left-3 w-72 glass-panel rounded-2xl p-4 z-30 border border-amber-500/30">
+      <div class="flex items-center justify-between mb-3">
+        <h3 class="font-display font-bold text-amber-300 text-sm tracking-wider">검귀 강화소</h3>
+        <span class="text-xs font-bold text-amber-200" id="shopGold">0 G</span>
+      </div>
+      <div class="space-y-2.5 text-xs">
+        <button id="upgAtk" class="upgrade-btn w-full rounded-xl p-2.5 text-left flex justify-between items-center">
+          <div>
+            <div class="font-bold text-white">공격력 강화 <span class="text-amber-300" id="lvlAtk">Lv.1</span></div>
+            <div class="text-zinc-400 text-[11px]" id="valAtk">현재: 28</div>
+          </div>
+          <span class="font-mono font-bold text-amber-300" id="costAtk">60G</span>
+        </button>
+        <button id="upgHp" class="upgrade-btn w-full rounded-xl p-2.5 text-left flex justify-between items-center">
+          <div>
+            <div class="font-bold text-white">최대 체력 강화 <span class="text-amber-300" id="lvlHp">Lv.1</span></div>
+            <div class="text-zinc-400 text-[11px]" id="valHp">현재: 420</div>
+          </div>
+          <span class="font-mono font-bold text-amber-300" id="costHp">55G</span>
+        </button>
+        <button id="upgSpd" class="upgrade-btn w-full rounded-xl p-2.5 text-left flex justify-between items-center">
+          <div>
+            <div class="font-bold text-white">이동 속도 강화 <span class="text-amber-300" id="lvlSpd">Lv.1</span></div>
+            <div class="text-zinc-400 text-[11px]" id="valSpd">현재: 235</div>
+          </div>
+          <span class="font-mono font-bold text-amber-300" id="costSpd">65G</span>
+        </button>
+      </div>
+      <div class="mt-3 pt-2.5 border-t border-white/10 text-[11px] text-zinc-400 leading-relaxed">
+        <div>• 우클릭: 이동 / 기본 공격 대상 지정</div>
+        <div>• 좌클릭: 스킬 대상 지정 전용</div>
+        <div>• W 시전 중 우클릭: W 즉시 취소 (쿨타임 진입)</div>
+      </div>
+    </div>
+
+    <!-- Bottom HUD: Player Vitals, Passive, Skills, Ult Gauge -->
+    <div class="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 w-[96%] max-w-3xl flex flex-col items-center gap-2 z-20">
+      <!-- Skills & Passive Row -->
+      <div class="pointer-events-auto flex items-end gap-2.5">
+        <!-- Passive Counter -->
+        <div id="passiveBadge" class="glass-panel rounded-xl px-3 py-2 border border-white/15 flex flex-col items-center justify-center min-w-[84px]">
+          <span class="text-[10px] uppercase tracking-wider text-zinc-400">연속 공격</span>
+          <span id="passiveText" class="text-sm font-black text-rose-300">0 / 3</span>
+          <span id="passiveSub" class="text-[10px] text-zinc-500">대기</span>
+        </div>
+
+        <!-- Q -->
+        <button class="skill-slot ready flex flex-col items-center justify-center cursor-pointer" data-skill="Q" title="Q: 광역 암살 (좌클릭 대상 지정)">
+          <span class="text-base font-black text-rose-300">Q</span>
+          <span class="text-[9px] text-zinc-300">암살</span>
+          <div id="cdQ" class="cd-overlay hidden">15.0</div>
+        </button>
+        <!-- W -->
+        <button class="skill-slot ready flex flex-col items-center justify-center cursor-pointer" data-skill="W" title="W: 재생·방어 오라 (우클릭 시 취소)">
+          <span class="text-base font-black text-sky-300">W</span>
+          <span class="text-[9px] text-zinc-300">방어</span>
+          <div id="cdW" class="cd-overlay hidden">10.0</div>
+        </button>
+        <!-- E -->
+        <button class="skill-slot ready flex flex-col items-center justify-center cursor-pointer" data-skill="E" title="E: 강화 검격">
+          <span class="text-base font-black text-amber-300">E</span>
+          <span class="text-[9px] text-zinc-300">강화</span>
+          <div id="cdE" class="cd-overlay hidden">10.0</div>
+        </button>
+        <!-- R -->
+        <button class="skill-slot ready flex flex-col items-center justify-center cursor-pointer" data-skill="R" title="R: 귀신연무 궁극기">
+          <span class="text-base font-black text-fuchsia-300">R</span>
+          <span class="text-[9px] text-zinc-300">궁극</span>
+          <div id="cdR" class="cd-overlay hidden">20.0</div>
+        </button>
+
+        <!-- Ultimate Gauge -->
+        <div class="glass-panel rounded-xl px-3 py-2 border border-fuchsia-500/30 flex flex-col justify-center min-w-[104px]">
+          <div class="flex justify-between text-[10px] mb-1">
+            <span class="text-fuchsia-300 font-bold">궁극기 게이지</span>
+            <span id="ultPct" class="font-mono text-white">0%</span>
+          </div>
+          <div class="w-full h-2 rounded-full bg-zinc-900 overflow-hidden">
+            <div id="ultBar" class="h-full bg-gradient-to-r from-fuchsia-600 to-rose-400 transition-all duration-100" style="width:0%"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- HP, EXP, Level, Gold Bar -->
+      <div class="w-full glass-panel rounded-2xl px-4 py-2.5 flex flex-col sm:flex-row items-center gap-3">
+        <div class="flex items-center gap-2.5 shrink-0">
+          <div class="w-10 h-10 rounded-xl bg-gradient-to-br from-rose-900 to-zinc-950 border border-rose-500/50 flex items-center justify-center font-display font-black text-amber-300 text-sm" id="hudLevel">
+            Lv.1
+          </div>
+          <div class="text-xs">
+            <div class="font-bold text-amber-300" id="hudGold">0 G</div>
+            <div class="text-[10px] text-zinc-400" id="hudTarget">대상: 없음</div>
+          </div>
+        </div>
+
+        <div class="flex-1 w-full space-y-1.5">
+          <!-- HP -->
+          <div>
+            <div class="flex justify-between text-[11px] mb-0.5">
+              <span class="text-rose-300 font-bold">체력 (HP)</span>
+              <span class="font-mono text-zinc-200" id="hudHpText">420 / 420</span>
+            </div>
+            <div class="w-full h-3 rounded-full bg-zinc-950 overflow-hidden border border-white/10">
+              <div id="hudHpFill" class="h-full bg-gradient-to-r from-rose-700 via-rose-500 to-amber-300 transition-all duration-100" style="width:100%"></div>
+            </div>
+          </div>
+          <!-- EXP -->
+          <div class="flex items-center gap-2">
+            <span class="text-[10px] text-amber-300/90 font-bold shrink-0">EXP</span>
+            <div class="flex-1 h-1.5 rounded-full bg-zinc-950 overflow-hidden">
+              <div id="hudExpFill" class="h-full bg-gradient-to-r from-amber-500 to-yellow-300 transition-all duration-150" style="width:0%"></div>
+            </div>
+            <span class="text-[10px] font-mono text-zinc-400 shrink-0" id="hudExpText">0 / 100</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Stage Transition Curtain -->
+    <div id="transitionCurtain" class="pointer-events-none fixed inset-0 bg-black opacity-0 transition-opacity duration-300 z-40 flex items-center justify-center">
+      <div class="text-center">
+        <div class="font-display text-3xl text-amber-300 tracking-widest" id="transitionTitle">STAGE 1</div>
+        <div class="text-sm text-zinc-300 mt-1" id="transitionSub">붉은 안개의 외곽</div>
+      </div>
+    </div>
+
+    <!-- Modal Overlay (Stage Clear / Victory / Defeat) -->
+    <div id="modalOverlay" class="hidden fixed inset-0 bg-black/75 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+      <div class="glass-panel rounded-2xl max-w-md w-full p-6 text-center border border-amber-400/35">
+        <div id="modalBadge" class="text-xs font-bold uppercase tracking-widest text-amber-300 mb-1">STAGE CLEAR</div>
+        <h2 id="modalTitle" class="font-display text-2xl font-extrabold text-white mb-2">스테이지 클리어</h2>
+        <p id="modalDesc" class="text-sm text-zinc-300 mb-5">모든 적을 처치했습니다.</p>
+        <div class="grid grid-cols-3 gap-2 mb-6 text-xs">
+          <div class="bg-zinc-950/70 rounded-xl p-2.5 border border-white/10">
+            <div class="text-zinc-400">레벨</div>
+            <div id="statLevel" class="text-base font-bold text-amber-300 mt-0.5">Lv.1</div>
+          </div>
+          <div class="bg-zinc-950/70 rounded-xl p-2.5 border border-white/10">
+            <div class="text-zinc-400">보유 골드</div>
+            <div id="statGold" class="text-base font-bold text-amber-300 mt-0.5">0G</div>
+          </div>
+          <div class="bg-zinc-950/70 rounded-xl p-2.5 border border-white/10">
+            <div class="text-zinc-400">처치 수</div>
+            <div id="statKills" class="text-base font-bold text-rose-300 mt-0.5">0</div>
+          </div>
+        </div>
+        <div class="flex gap-3 justify-center">
+          <button id="btnNextStage" class="px-5 py-2.5 rounded-xl bg-gradient-to-r from-rose-600 to-amber-500 text-zinc-950 font-black text-sm hover:brightness-110 transition cursor-pointer">
+            다음 스테이지
+          </button>
+          <button id="btnModalRestart" class="px-5 py-2.5 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-white font-bold text-sm border border-white/15 transition cursor-pointer">
+            게임 재시작
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+  (() => {
+    'use strict';
+
+    // =========================================================================
+    // 1. CONFIG — 게임 밸런스 및 설정
+    // =========================================================================
+    const CONFIG = {
+      WORLD_WIDTH: 1800,
+      WORLD_HEIGHT: 1200,
+      ISO_SCALE_Y: 0.78, // 2.5D 쿼터뷰 깊이 비율
+
+      PLAYER: {
+        BASE_HP: 420,
+        BASE_ATK: 28,
+        BASE_SPEED: 235,
+        ATTACK_RANGE: 96,
+        ATTACK_COOLDOWN: 0.56,
+        RADIUS: 20,
+      },
+
+      PASSIVE: {
+        REQUIRED_HITS: 3,
+        DOUBLE_HIT_DELAY: 0.14,
+      },
+
+      COOLDOWN_REDUCTION: {
+        ON_BASIC_HIT: 1.0,     // Q 감소 (초)
+        ON_KILL_ALL: 1.0,      // Q/W/E/R 감소 (초)
+      },
+
+      SKILLS: {
+        Q: {
+          COOLDOWN: 15.0,
+          CAST_DURATION: 1.5,
+          RANGE_MULT: 3.0,
+          MAX_TARGETS: 4,
+          DAMAGE_MULT: 1.9,
+        },
+        W: {
+          COOLDOWN: 10.0,
+          DURATION: 3.2,
+          HEAL_RATIO: 0.24,        // 최대 체력 비례 회복 비율
+          DAMAGE_REDUCTION: 0.70,  // 70% 감소 -> 30% 피해
+        },
+        E: {
+          COOLDOWN: 10.0,
+          DURATION: 6.0,
+          DAMAGE_MULT: 1.65,
+          CLEAVE_RADIUS: 135,
+        },
+        R: {
+          COOLDOWN: 20.0,
+          DURATION: 6.5,
+          SPEED_MULT: 1.48,
+          ATK_SPEED_MULT: 1.72,
+          DAMAGE_MULT: 1.45,
+          GAUGE_PER_HIT: 10,
+          GAUGE_PER_KILL: 22,
+        },
+      },
+
+      PROGRESSION: {
+        BASE_EXP_REQ: 100,
+        EXP_GROWTH: 1.28,
+        HP_PER_LEVEL: 35,
+        ATK_PER_LEVEL: 4,
+        UPGRADE_BASE_COST: { atk: 60, hp: 55, spd: 65 },
+        UPGRADE_COST_MULT: 1.38,
+        UPGRADE_GAIN: { atk: 9, hp: 75, spd: 18 },
+      },
+
+      ENEMY_TYPES: {
+        grunt: { name: '일반 망령', radius: 18, color: '#64748b', accent: '#94a3b8', speed: 105, range: 52, atkCd: 1.35, projSpeed: 0, isRanged: false, isElite: false, isBoss: false },
+        melee: { name: '철갑 병사', radius: 21, color: '#7f1d1d', accent: '#ef4444', speed: 122, range: 64, atkCd: 1.15, projSpeed: 0, isRanged: false, isElite: false, isBoss: false },
+        ranged: { name: '흑마 궁수', radius: 18, color: '#3b0764', accent: '#c084fc', speed: 86, range: 340, atkCd: 1.85, projSpeed: 310, isRanged: true, isElite: false, isBoss: false },
+        elite: { name: '혈영 정예', radius: 28, color: '#450a0a', accent: '#fb7185', speed: 138, range: 86, atkCd: 1.0, projSpeed: 360, isRanged: false, isElite: true, isBoss: false },
+        midBoss: { name: '심연의 집행자', radius: 42, color: '#1e1b4b', accent: '#f59e0b', speed: 128, range: 118, atkCd: 1.1, projSpeed: 390, isRanged: false, isElite: true, isBoss: true },
+        finalBoss: { name: '황혼의 검성 카이론', radius: 50, color: '#270917', accent: '#f43f5e', speed: 145, range: 135, atkCd: 0.92, projSpeed: 440, isRanged: false, isElite: true, isBoss: true },
+      },
+    };
+
+    // =========================================================================
+    // Audio Synthesizer (No external URLs)
+    // =========================================================================
+    const SFX = (() => {
+      let ctx = null;
+      let enabled = true;
+      function ensure() {
+        if (!enabled) return null;
+        if (!ctx) {
+          const AC = window.AudioContext || window.webkitAudioContext;
+          if (AC) ctx = new AC();
+        }
+        if (ctx && ctx.state === 'suspended') ctx.resume().catch(() => {});
+        return ctx;
+      }
+      function playTone(freq, endFreq, dur, type = 'triangle', gainVal = 0.08) {
+        const c = ensure();
+        if (!c) return;
+        try {
+          const now = c.currentTime;
+          const osc = c.createOscillator();
+          const gain = c.createGain();
+          osc.type = type;
+          osc.frequency.setValueAtTime(freq, now);
+          osc.frequency.exponentialRampToValueAtTime(Math.max(30, endFreq), now + dur);
+          gain.gain.setValueAtTime(gainVal, now);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+          osc.connect(gain);
+          gain.connect(c.destination);
+          osc.start(now);
+          osc.stop(now + dur);
+        } catch (_) {}
+      }
+      return {
+        toggle() { enabled = !enabled; return enabled; },
+        slash(enhanced = false) { playTone(enhanced ? 920 : 620, enhanced ? 180 : 120, 0.13, 'sawtooth', enhanced ? 0.09 : 0.06); },
+        hit() { playTone(210, 75, 0.08, 'square', 0.05); },
+        skillQ() { playTone(480, 1180, 0.25, 'sine', 0.08); },
+        skillW() { playTone(320, 680, 0.35, 'triangle', 0.08); },
+        skillR() { playTone(180, 980, 0.45, 'sawtooth', 0.1); },
+        levelUp() { playTone(440, 880, 0.35, 'triangle', 0.09); },
+        cancel() { playTone(300, 150, 0.1, 'sine', 0.05); },
+      };
+    })();
+
+    // =========================================================================
+    // 2. GAME STATE — 게임 진행 상태
+    // =========================================================================
+    const GAME_STATE = {
+      mode: 'PLAYING', // PLAYING | STAGE_CLEAR | VICTORY | DEFEAT
+      stageIndex: 0,   // 0..11 (12 stages)
+      totalKills: 0,
+      time: 0,
+      hitStop: 0,
+      screenShake: 0,
+      transitionTimer: 0,
+      pendingSkillTarget: null, // 'Q' | null
+      mouse: { x: 0, y: 0, worldX: 0, worldY: 0 },
+      toastTimer: 0,
+      shopOpen: false,
+    };
+
+    const camera = { x: 900, y: 600, lerp: 0.11 };
+
+    // =========================================================================
+    // 3. PROGRESSION — 경험치, 레벨, 골드 및 업그레이드
+    // =========================================================================
+    const PROGRESSION = {
+      level: 1,
+      exp: 0,
+      expToNext: CONFIG.PROGRESSION.BASE_EXP_REQ,
+      gold: 0,
+      upgrades: { atk: 0, hp: 0, spd: 0 },
+
+      getUpgradeCost(stat) {
+        const base = CONFIG.PROGRESSION.UPGRADE_BASE_COST[stat];
+        const lvl = this.upgrades[stat];
+        return Math.round(base * Math.pow(CONFIG.PROGRESSION.UPGRADE_COST_MULT, lvl));
+      },
+
+      buyUpgrade(stat) {
+        const cost = this.getUpgradeCost(stat);
+        if (this.gold < cost) return false;
+        this.gold -= cost;
+        this.upgrades[stat] += 1;
+        PLAYER.recalcStats(true);
+        SFX.levelUp();
+        UI.showToast(`${stat.toUpperCase()} 강화 완료! (Lv.${this.upgrades[stat] + 1})`);
+        UI.syncAll();
+        return true;
+      },
+
+      addExp(amount) {
+        this.exp += amount;
+        while (this.exp >= this.expToNext) {
+          this.exp -= this.expToNext;
+          this.level += 1;
+          this.expToNext = Math.round(this.expToNext * CONFIG.PROGRESSION.EXP_GROWTH);
+          PLAYER.recalcStats(true);
+          EFFECTS.spawnBurst(PLAYER.x, PLAYER.y, '#fbbf24', 26, 220);
+          SFX.levelUp();
+          UI.showToast(`레벨 업! Lv.${this.level} — 능력치 상승 & 체력 회복`);
+        }
+      },
+
+      addGold(amount) {
+        this.gold += amount;
+      },
+    };
+
+    // =========================================================================
+    // 4. PASSIVE — 패시브 연속 공격 처리
+    // =========================================================================
+    const PASSIVE = {
+      counter: 0,
+      armed: false,
+      queuedSecondHit: null, // { target, timer, isEnhanced }
+
+      recordBasicHit() {
+        if (this.armed) return;
+        this.counter += 1;
+        if (this.counter >= CONFIG.PASSIVE.REQUIRED_HITS) {
+          this.counter = CONFIG.PASSIVE.REQUIRED_HITS;
+          this.armed = true;
+          UI.showToast('패시브 발동 준비! 다음 기본 공격이 2연속 검격으로 발동합니다.');
+        }
+      },
+
+      consumeArmed() {
+        this.armed = false;
+        this.counter = 0;
+      },
+
+      update(dt) {
+        if (this.queuedSecondHit) {
+          this.queuedSecondHit.timer -= dt;
+          if (this.queuedSecondHit.timer <= 0) {
+            const job = this.queuedSecondHit;
+            this.queuedSecondHit = null;
+            COMBAT.executeBasicHitImpact(job.target, job.isEnhanced, true);
+          }
+        }
+      },
+    };
+
+    // =========================================================================
+    // 5. EFFECTS — 파티클, 잔상, 검격 궤적, 플로팅 텍스트
+    // =========================================================================
+    const EFFECTS = {
+      particles: [],
+      slashes: [],
+      afterimages: [],
+      texts: [],
+      rings: [],
+
+      clear() {
+        this.particles.length = 0;
+        this.slashes.length = 0;
+        this.afterimages.length = 0;
+        this.texts.length = 0;
+        this.rings.length = 0;
+      },
+
+      spawnBurst(x, y, color, count = 12, speed = 160) {
+        for (let i = 0; i < count; i++) {
+          const ang = Math.random() * Math.PI * 2;
+          const spd = (0.3 + Math.random() * 0.7) * speed;
+          this.particles.push({
+            x, y,
+            vx: Math.cos(ang) * spd,
+            vy: Math.sin(ang) * spd * CONFIG.ISO_SCALE_Y,
+            life: 0.25 + Math.random() * 0.35,
+            maxLife: 0.6,
+            size: 2 + Math.random() * 3.5,
+            color,
+          });
+        }
+      },
+
+      spawnSlash(x, y, angle, color = '#f43f5e', radius = 92, isEnhanced = false) {
+        this.slashes.push({
+          x, y, angle, color, radius, isEnhanced,
+          life: 0.2,
+          maxLife: 0.2,
+        });
+      },
+
+      spawnAfterimage(x, y, facing, color = 'rgba(225, 29, 72, 0.45)') {
+        this.afterimages.push({
+          x, y, facing, color,
+          life: 0.28,
+          maxLife: 0.28,
+        });
+      },
+
+      spawnRing(x, y, color = '#38bdf8', maxR = 80) {
+        this.rings.push({ x, y, color, r: 12, maxR, life: 0.35, maxLife: 0.35 });
+      },
+
+      spawnText(x, y, text, color = '#ffffff', size = 15) {
+        this.texts.push({ x, y, text, color, size, vy: -48, life: 0.85, maxLife: 0.85 });
+      },
+
+      update(dt) {
+        for (let i = this.particles.length - 1; i >= 0; i--) {
+          const p = this.particles[i];
+          p.x += p.vx * dt;
+          p.y += p.vy * dt;
+          p.vx *= 0.92;
+          p.vy *= 0.92;
+          p.life -= dt;
+          if (p.life <= 0) this.particles.splice(i, 1);
+        }
+        for (let i = this.slashes.length - 1; i >= 0; i--) {
+          this.slashes[i].life -= dt;
+          if (this.slashes[i].life <= 0) this.slashes.splice(i, 1);
+        }
+        for (let i = this.afterimages.length - 1; i >= 0; i--) {
+          this.afterimages[i].life -= dt;
+          if (this.afterimages[i].life <= 0) this.afterimages.splice(i, 1);
+        }
+        for (let i = this.rings.length - 1; i >= 0; i--) {
+          const r = this.rings[i];
+          r.r += (r.maxR - r.r) * Math.min(1, dt * 12);
+          r.life -= dt;
+          if (r.life <= 0) this.rings.splice(i, 1);
+        }
+        for (let i = this.texts.length - 1; i >= 0; i--) {
+          const t = this.texts[i];
+          t.y += t.vy * dt;
+          t.life -= dt;
+          if (t.life <= 0) this.texts.splice(i, 1);
+        }
+      },
+
+      draw(ctx) {
+        // Afterimages
+        for (const a of this.afterimages) {
+          const alpha = Math.max(0, a.life / a.maxLife) * 0.6;
+          ctx.save();
+          ctx.translate(a.x, a.y);
+          ctx.fillStyle = a.color;
+          ctx.globalAlpha = alpha;
+          ctx.beginPath();
+          ctx.ellipse(0, -24, 15, 28, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+
+        // Rings
+        for (const r of this.rings) {
+          const alpha = Math.max(0, r.life / r.maxLife);
+          ctx.save();
+          ctx.strokeStyle = r.color;
+          ctx.globalAlpha = alpha;
+          ctx.lineWidth = 3;
+          ctx.beginPath();
+          ctx.ellipse(r.x, r.y, r.r, r.r * CONFIG.ISO_SCALE_Y, 0, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        // Slash Arcs
+        for (const s of this.slashes) {
+          const t = 1 - s.life / s.maxLife;
+          ctx.save();
+          ctx.translate(s.x, s.y - 18);
+          ctx.rotate(s.angle);
+          ctx.globalAlpha = Math.max(0, 1 - t);
+          ctx.strokeStyle = s.color;
+          ctx.shadowColor = s.color;
+          ctx.shadowBlur = s.isEnhanced ? 24 : 12;
+          ctx.lineWidth = s.isEnhanced ? 13 : 8;
+          ctx.beginPath();
+          ctx.arc(0, 0, s.radius * 0.72, -1.15, 1.15);
+          ctx.stroke();
+          if (s.isEnhanced) {
+            ctx.strokeStyle = '#fef08a';
+            ctx.lineWidth = 3;
+            ctx.beginPath();
+            ctx.arc(0, 0, s.radius * 0.55, -0.9, 0.9);
+            ctx.stroke();
+          }
+          ctx.restore();
+        }
+
+        // Particles
+        for (const p of this.particles) {
+          const alpha = Math.max(0, p.life / p.maxLife);
+          ctx.save();
+          ctx.globalAlpha = alpha;
+          ctx.fillStyle = p.color;
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+
+        // Floating Texts
+        for (const t of this.texts) {
+          const alpha = Math.max(0, t.life / t.maxLife);
+          ctx.save();
+          ctx.globalAlpha = alpha;
+          ctx.font = `900 ${t.size}px "Noto Sans KR", sans-serif`;
+          ctx.textAlign = 'center';
+          ctx.lineWidth = 3;
+          ctx.strokeStyle = 'rgba(0,0,0,0.85)';
+          ctx.strokeText(t.text, t.x, t.y);
+          ctx.fillStyle = t.color;
+          ctx.fillText(t.text, t.x, t.y);
+          ctx.restore();
+        }
+      },
+    };
+
+    // =========================================================================
+    // 6. PLAYER — 플레이어 이동, 상태 및 2.5D 암살자 렌더링
+    // =========================================================================
+    const PLAYER = {
+      x: 900,
+      y: 600,
+      vx: 0,
+      vy: 0,
+      radius: CONFIG.PLAYER.RADIUS,
+      facing: 0,
+      state: 'IDLE', // IDLE | MOVE | RUN | ATTACK | SKILL | HIT | DEAD
+      animTime: 0,
+      scarfWave: 0,
+
+      maxHp: CONFIG.PLAYER.BASE_HP,
+      hp: CONFIG.PLAYER.BASE_HP,
+      baseAtk: CONFIG.PLAYER.BASE_ATK,
+      baseSpeed: CONFIG.PLAYER.BASE_SPEED,
+
+      targetEnemy: null,
+      moveTarget: null,
+      attackTimer: 0,
+      attackAnimTimer: 0,
+      hitFlash: 0,
+
+      ultGauge: 0,
+      cooldowns: { Q: 0, W: 0, E: 0, R: 0 },
+      buffs: {
+        qStealthTimer: 0,
+        qTickTimer: 0,
+        qTargets: [],
+        wActive: false,
+        wTimer: 0,
+        eTimer: 0,
+        rTimer: 0,
+      },
+
+      recalcStats(healFull = false) {
+        const prevMax = this.maxHp;
+        this.maxHp = CONFIG.PLAYER.BASE_HP
+          + (PROGRESSION.level - 1) * CONFIG.PROGRESSION.HP_PER_LEVEL
+          + PROGRESSION.upgrades.hp * CONFIG.PROGRESSION.UPGRADE_GAIN.hp;
+        this.baseAtk = CONFIG.PLAYER.BASE_ATK
+          + (PROGRESSION.level - 1) * CONFIG.PROGRESSION.ATK_PER_LEVEL
+          + PROGRESSION.upgrades.atk * CONFIG.PROGRESSION.UPGRADE_GAIN.atk;
+        this.baseSpeed = CONFIG.PLAYER.BASE_SPEED
+          + PROGRESSION.upgrades.spd * CONFIG.PROGRESSION.UPGRADE_GAIN.spd;
+
+        if (healFull) {
+          this.hp = this.maxHp;
+        } else {
+          const diff = Math.max(0, this.maxHp - prevMax);
+          this.hp = Math.min(this.maxHp, this.hp + diff);
+        }
+      },
+
+      getAtk() {
+        let atk = this.baseAtk;
+        if (this.buffs.eTimer > 0) atk *= CONFIG.SKILLS.E.DAMAGE_MULT;
+        if (this.buffs.rTimer > 0) atk *= CONFIG.SKILLS.R.DAMAGE_MULT;
+        return atk;
+      },
+
+      getMoveSpeed() {
+        if (this.buffs.wActive || this.buffs.qStealthTimer > 0 || this.state === 'DEAD') return 0;
+        let spd = this.baseSpeed;
+        if (this.buffs.rTimer > 0) spd *= CONFIG.SKILLS.R.SPEED_MULT;
+        return spd;
+      },
+
+      getAttackCooldown() {
+        let cd = CONFIG.PLAYER.ATTACK_COOLDOWN;
+        if (this.buffs.rTimer > 0) cd /= CONFIG.SKILLS.R.ATK_SPEED_MULT;
+        return cd;
+      },
+
+      isStealthed() {
+        return this.buffs.qStealthTimer > 0;
+      },
+
+      resetForStage(x, y) {
+        this.x = x;
+        this.y = y;
+        this.vx = 0;
+        this.vy = 0;
+        this.targetEnemy = null;
+        this.moveTarget = null;
+        this.state = 'IDLE';
+        this.buffs.qStealthTimer = 0;
+        this.buffs.qTargets = [];
+        this.buffs.wActive = false;
+        this.buffs.wTimer = 0;
+        this.hp = Math.min(this.maxHp, Math.max(this.hp, this.maxHp * 0.5));
+      },
+
+      resetFull() {
+        PROGRESSION.level = 1;
+        PROGRESSION.exp = 0;
+        PROGRESSION.expToNext = CONFIG.PROGRESSION.BASE_EXP_REQ;
+        PROGRESSION.gold = 0;
+        PROGRESSION.upgrades = { atk: 0, hp: 0, spd: 0 };
+        this.ultGauge = 0;
+        this.cooldowns = { Q: 0, W: 0, E: 0, R: 0 };
+        this.buffs = { qStealthTimer: 0, qTickTimer: 0, qTargets: [], wActive: false, wTimer: 0, eTimer: 0, rTimer: 0 };
+        this.recalcStats(true);
+      },
+
+      reduceCooldownsOnKill() {
+        const amt = CONFIG.COOLDOWN_REDUCTION.ON_KILL_ALL;
+        for (const k of ['Q', 'W', 'E', 'R']) {
+          this.cooldowns[k] = Math.max(0, this.cooldowns[k] - amt);
+        }
+      },
+
+      takeDamage(rawDamage) {
+        if (this.state === 'DEAD' || this.isStealthed()) return;
+        let dmg = rawDamage;
+        if (this.buffs.wActive) {
+          dmg *= (1 - CONFIG.SKILLS.W.DAMAGE_REDUCTION); // 70% 감소 -> 30% 적용
+        }
+        dmg = Math.max(1, Math.round(dmg));
+        this.hp = Math.max(0, this.hp - dmg);
+        this.hitFlash = 0.16;
+        EFFECTS.spawnText(this.x, this.y - 54, `-${dmg}`, this.buffs.wActive ? '#38bdf8' : '#fb7185', 15);
+        EFFECTS.spawnBurst(this.x, this.y - 22, this.buffs.wActive ? '#38bdf8' : '#e11d48', 7, 120);
+        if (this.hp <= 0) {
+          this.state = 'DEAD';
+          GAME_STATE.mode = 'DEFEAT';
+          UI.showModal('DEFEAT', '패배', '검귀가 쓰러졌습니다. 다시 도전하세요.', false);
+        }
+      },
+
+      update(dt) {
+        this.animTime += dt;
+        if (this.hitFlash > 0) this.hitFlash -= dt;
+        if (this.attackTimer > 0) this.attackTimer -= dt;
+        if (this.attackAnimTimer > 0) this.attackAnimTimer -= dt;
+
+        // Cooldowns
+        for (const k of ['Q', 'W', 'E', 'R']) {
+          if (this.cooldowns[k] > 0) this.cooldowns[k] = Math.max(0, this.cooldowns[k] - dt);
+        }
+
+        // Buff timers
+        if (this.buffs.eTimer > 0) this.buffs.eTimer = Math.max(0, this.buffs.eTimer - dt);
+        if (this.buffs.rTimer > 0) this.buffs.rTimer = Math.max(0, this.buffs.rTimer - dt);
+
+        // W Buff
+        if (this.buffs.wActive) {
+          this.buffs.wTimer -= dt;
+          if (this.buffs.wTimer <= 0) {
+            SKILL.cancelW(false);
+          }
+        }
+
+        // Q Stealth Assassination
+        if (this.buffs.qStealthTimer > 0) {
+          this.buffs.qStealthTimer -= dt;
+          this.buffs.qTickTimer -= dt;
+          if (Math.random() < 0.45) {
+            EFFECTS.spawnAfterimage(this.x, this.y, this.facing, 'rgba(15, 23, 42, 0.55)');
+          }
+          if (this.buffs.qTickTimer <= 0 && this.buffs.qTargets.length > 0) {
+            this.buffs.qTickTimer = 0.36;
+            SKILL.executeQStrike();
+          }
+          if (this.buffs.qStealthTimer <= 0) {
+            this.buffs.qTargets = [];
+            EFFECTS.spawnBurst(this.x, this.y - 20, '#e11d48', 18, 220);
+            UI.showToast('광역 암살 종료 — 그림자에서 복귀');
+          }
+          return;
+        }
+
+        if (this.state === 'DEAD') return;
+
+        // Combat & Movement
+        const spd = this.getMoveSpeed();
+        let moving = false;
+
+        if (this.targetEnemy && this.targetEnemy.hp <= 0) {
+          this.targetEnemy = null;
+        }
+
+        if (this.targetEnemy && !this.buffs.wActive) {
+          const dx = this.targetEnemy.x - this.x;
+          const dy = this.targetEnemy.y - this.y;
+          const dist = Math.hypot(dx, dy);
+          this.facing = Math.atan2(dy, dx);
+
+          if (dist <= CONFIG.PLAYER.ATTACK_RANGE + this.targetEnemy.radius) {
+            if (this.attackTimer <= 0) {
+              COMBAT.performBasicAttack(this.targetEnemy);
+            }
+          } else if (spd > 0) {
+            this.vx = (dx / dist) * spd;
+            this.vy = (dy / dist) * spd;
+            moving = true;
+          }
+        } else if (this.moveTarget && !this.buffs.wActive) {
+          const dx = this.moveTarget.x - this.x;
+          const dy = this.moveTarget.y - this.y;
+          const dist = Math.hypot(dx, dy);
+          if (dist > 10) {
+            this.facing = Math.atan2(dy, dx);
+            this.vx = (dx / dist) * spd;
+            this.vy = (dy / dist) * spd;
+            moving = true;
+          } else {
+            this.moveTarget = null;
+          }
+        }
+
+        if (moving && spd > 0) {
+          const next = MAP.resolveCircleCollision(this.x + this.vx * dt, this.y + this.vy * dt, this.radius);
+          this.x = next.x;
+          this.y = next.y;
+          this.scarfWave += dt * 11;
+          this.state = this.buffs.rTimer > 0 ? 'RUN' : 'MOVE';
+        } else {
+          this.vx = 0;
+          this.vy = 0;
+          this.scarfWave += dt * 3.5;
+          if (this.buffs.wActive) this.state = 'SKILL';
+          else if (this.attackAnimTimer > 0) this.state = 'ATTACK';
+          else if (this.hitFlash > 0) this.state = 'HIT';
+          else this.state = 'IDLE';
+        }
+      },
+
+      draw(ctx) {
+        if (this.state === 'DEAD') return;
+
+        // Stealth silhouette
+        if (this.isStealthed()) {
+          ctx.save();
+          ctx.strokeStyle = 'rgba(225, 29, 72, 0.5)';
+          ctx.setLineDash([6, 6]);
+          ctx.beginPath();
+          ctx.ellipse(this.x, this.y, 26, 26 * CONFIG.ISO_SCALE_Y, 0, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.restore();
+          return;
+        }
+
+        // Ground shadow
+        ctx.save();
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.52)';
+        ctx.beginPath();
+        ctx.ellipse(this.x, this.y + 4, 24, 12, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // W Aura (Healing & Damage Reduction)
+        if (this.buffs.wActive) {
+          const pulse = 0.85 + Math.sin(this.animTime * 8) * 0.15;
+          ctx.strokeStyle = '#38bdf8';
+          ctx.shadowColor = '#38bdf8';
+          ctx.shadowBlur = 18;
+          ctx.lineWidth = 3;
+          ctx.beginPath();
+          ctx.ellipse(this.x, this.y, 38 * pulse, 38 * pulse * CONFIG.ISO_SCALE_Y, 0, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+
+        // R Ultimate Aura
+        if (this.buffs.rTimer > 0) {
+          ctx.strokeStyle = '#e879f9';
+          ctx.shadowColor = '#e879f9';
+          ctx.shadowBlur = 22;
+          ctx.lineWidth = 2.5;
+          ctx.beginPath();
+          ctx.ellipse(this.x, this.y, 32, 32 * CONFIG.ISO_SCALE_Y, 0, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+
+        ctx.translate(this.x, this.y);
+        const bob = (this.state === 'MOVE' || this.state === 'RUN') ? Math.abs(Math.sin(this.animTime * 14)) * -4 : Math.sin(this.animTime * 3) * -1.5;
+        const dirSign = Math.cos(this.facing) >= 0 ? 1 : -1;
+
+        // Flowing Crimson Scarf
+        ctx.save();
+        ctx.strokeStyle = '#be123c';
+        ctx.lineWidth = 7;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(0, -34 + bob);
+        const wave = Math.sin(this.scarfWave) * 10;
+        ctx.quadraticCurveTo(-dirSign * 20, -32 + wave, -dirSign * 36, -20 - wave * 0.5);
+        ctx.stroke();
+        ctx.restore();
+
+        // Legs
+        const legSwing = (this.state === 'MOVE' || this.state === 'RUN') ? Math.sin(this.animTime * 15) * 9 : 0;
+        ctx.strokeStyle = '#18181b';
+        ctx.lineWidth = 6.5;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(-6, -16 + bob);
+        ctx.lineTo(-6 - legSwing, 2);
+        ctx.moveTo(6, -16 + bob);
+        ctx.lineTo(6 + legSwing, 2);
+        ctx.stroke();
+
+        // Armored Assassin Coat (Black + Crimson trim)
+        ctx.fillStyle = this.hitFlash > 0 ? '#fecdd3' : '#11131a';
+        ctx.strokeStyle = '#9f1239';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(-15, -36 + bob);
+        ctx.lineTo(15, -36 + bob);
+        ctx.lineTo(20, -10 + bob);
+        ctx.lineTo(-20, -10 + bob);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Chest Gold/Crimson Ornament
+        ctx.fillStyle = '#e11d48';
+        ctx.beginPath();
+        ctx.moveTo(0, -35 + bob);
+        ctx.lineTo(6, -25 + bob);
+        ctx.lineTo(0, -17 + bob);
+        ctx.lineTo(-6, -25 + bob);
+        ctx.closePath();
+        ctx.fill();
+
+        // Head & Flowing Hair
+        ctx.fillStyle = '#090a0f';
+        ctx.beginPath();
+        ctx.arc(0, -44 + bob, 10.5, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Glowing Assassin Eyes
+        ctx.fillStyle = '#fb7185';
+        const eyeOffset = dirSign * 4.2;
+        ctx.fillRect(eyeOffset - 2, -45 + bob, 4, 2.2);
+
+        // Katana (Glowing with E / R)
+        const swingAngle = this.attackAnimTimer > 0
+          ? this.facing + Math.sin((1 - this.attackAnimTimer / 0.22) * Math.PI) * 2.4 - 1.2
+          : this.facing - 0.85;
+        ctx.save();
+        ctx.translate(0, -26 + bob);
+        ctx.rotate(swingAngle);
+        const bladeColor = this.buffs.rTimer > 0 ? '#f0abfc' : (this.buffs.eTimer > 0 ? '#fde047' : '#e2e8f0');
+        ctx.shadowColor = bladeColor;
+        ctx.shadowBlur = (this.buffs.eTimer > 0 || this.buffs.rTimer > 0) ? 18 : 4;
+        // Hilt
+        ctx.strokeStyle = '#7f1d1d';
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.moveTo(-10, 0);
+        ctx.lineTo(0, 0);
+        ctx.stroke();
+        // Guard (Tsuba)
+        ctx.strokeStyle = '#fbbf24';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(0, -6);
+        ctx.lineTo(0, 6);
+        ctx.stroke();
+        // Blade
+        ctx.strokeStyle = bladeColor;
+        ctx.lineWidth = 3.5;
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(48, 0);
+        ctx.stroke();
+        ctx.restore();
+
+        ctx.restore();
+      },
+    };
+
+    // =========================================================================
+    // 7. COMBAT — 기본 공격 및 피해 계산
+    // =========================================================================
+    const COMBAT = {
+      performBasicAttack(target) {
+        if (!target || target.hp <= 0) return;
+        const isEnhanced = PLAYER.buffs.eTimer > 0;
+        const isPassiveArmed = PASSIVE.armed;
+
+        PLAYER.attackTimer = PLAYER.getAttackCooldown();
+        PLAYER.attackAnimTimer = 0.22;
+        PLAYER.facing = Math.atan2(target.y - PLAYER.y, target.x - PLAYER.x);
+
+        if (isPassiveArmed) {
+          PASSIVE.consumeArmed();
+          PASSIVE.queuedSecondHit = {
+            target,
+            timer: CONFIG.PASSIVE.DOUBLE_HIT_DELAY,
+            isEnhanced,
+          };
+          UI.showToast('패시브 2연속 검격 발동!');
+        }
+
+        this.executeBasicHitImpact(target, isEnhanced, false);
+      },
+
+      executeBasicHitImpact(target, isEnhanced, isSecondHit) {
+        if (!target || target.hp <= 0) return;
+        const dist = Math.hypot(target.x - PLAYER.x, target.y - PLAYER.y);
+        const maxHitDist = CONFIG.PLAYER.ATTACK_RANGE + target.radius + 36;
+        if (dist > maxHitDist) return; // 빗나간 공격은 카운터/쿨감 제외
+
+        const dmg = Math.round(PLAYER.getAtk());
+        const angle = Math.atan2(target.y - PLAYER.y, target.x - PLAYER.x);
+
+        SFX.slash(isEnhanced || isSecondHit);
+        EFFECTS.spawnSlash(PLAYER.x, PLAYER.y, angle, isEnhanced ? '#facc15' : '#f43f5e', CONFIG.PLAYER.ATTACK_RANGE, isEnhanced);
+
+        // E skill cleave
+        const targets = isEnhanced
+          ? STAGE.enemies.filter(e => e.hp > 0 && Math.hypot(e.x - target.x, e.y - target.y) <= CONFIG.SKILLS.E.CLEAVE_RADIUS)
+          : [target];
+
+        for (const t of targets) {
+          this.applyDamageToEnemy(t, dmg, isEnhanced ? '#fde047' : (isSecondHit ? '#fb7185' : '#ffffff'));
+        }
+
+        // Basic hit passive & CDR (Q -1s per hit)
+        PASSIVE.recordBasicHit();
+        PLAYER.cooldowns.Q = Math.max(0, PLAYER.cooldowns.Q - CONFIG.COOLDOWN_REDUCTION.ON_BASIC_HIT);
+        PLAYER.ultGauge = Math.min(100, PLAYER.ultGauge + CONFIG.SKILLS.R.GAUGE_PER_HIT);
+        GAME_STATE.screenShake = Math.max(GAME_STATE.screenShake, isEnhanced ? 7 : 3.5);
+      },
+
+      applyDamageToEnemy(enemy, dmg, color = '#ffffff') {
+        if (enemy.hp <= 0) return;
+        enemy.hp -= dmg;
+        enemy.hitFlash = 0.14;
+        EFFECTS.spawnText(enemy.x, enemy.y - enemy.radius * 1.4, `${dmg}`, color, enemy.isBoss ? 19 : 15);
+        EFFECTS.spawnBurst(enemy.x, enemy.y - 14, color, 6, 130);
+        SFX.hit();
+
+        if (enemy.hp <= 0) {
+          this.onEnemyKilled(enemy);
+        }
+      },
+
+      onEnemyKilled(enemy) {
+        enemy.hp = 0;
+        GAME_STATE.totalKills += 1;
+        PROGRESSION.addExp(enemy.expReward);
+        PROGRESSION.addGold(enemy.goldReward);
+        PLAYER.reduceCooldownsOnKill();
+        PLAYER.ultGauge = Math.min(100, PLAYER.ultGauge + CONFIG.SKILLS.R.GAUGE_PER_KILL);
+        EFFECTS.spawnBurst(enemy.x, enemy.y - 16, enemy.accent, enemy.isBoss ? 48 : 18, 260);
+        EFFECTS.spawnText(enemy.x, enemy.y - 36, `+${enemy.goldReward}G`, '#fbbf24', 14);
+        if (PLAYER.targetEnemy === enemy) PLAYER.targetEnemy = null;
+        STAGE.checkClearCondition();
+      },
+    };
+
+    // =========================================================================
+    // 8. SKILL — Q/W/E/R 스킬 처리
+    // =========================================================================
+    const SKILL = {
+      startTargeting(skillKey) {
+        if (GAME_STATE.mode !== 'PLAYING' || PLAYER.state === 'DEAD') return;
+        if (skillKey === 'Q') {
+          if (PLAYER.cooldowns.Q > 0) return UI.showToast('Q 스킬 쿨타임 중입니다.');
+          GAME_STATE.pendingSkillTarget = 'Q';
+          UI.showToast('좌클릭으로 Q 광역 암살 대상을 지정하세요.');
+          UI.syncSkills();
+        } else if (skillKey === 'W') {
+          this.activateW();
+        } else if (skillKey === 'E') {
+          this.activateE();
+        } else if (skillKey === 'R') {
+          this.activateR();
+        }
+      },
+
+      cancelTargeting() {
+        GAME_STATE.pendingSkillTarget = null;
+        UI.syncSkills();
+      },
+
+      castQAt(worldX, worldY) {
+        GAME_STATE.pendingSkillTarget = null;
+        if (PLAYER.cooldowns.Q > 0) return;
+
+        const range = CONFIG.PLAYER.ATTACK_RANGE * CONFIG.SKILLS.Q.RANGE_MULT;
+        const candidates = STAGE.enemies
+          .filter(e => e.hp > 0 && Math.hypot(e.x - worldX, e.y - worldY) <= range)
+          .sort((a, b) => Math.hypot(a.x - worldX, a.y - worldY) - Math.hypot(b.x - worldX, b.y - worldY))
+          .slice(0, CONFIG.SKILLS.Q.MAX_TARGETS);
+
+        PLAYER.cooldowns.Q = CONFIG.SKILLS.Q.COOLDOWN;
+        PLAYER.buffs.qStealthTimer = CONFIG.SKILLS.Q.CAST_DURATION;
+        PLAYER.buffs.qTickTimer = 0.05;
+        PLAYER.buffs.qTargets = candidates;
+        PLAYER.targetEnemy = null;
+        PLAYER.moveTarget = null;
+
+        SFX.skillQ();
+        EFFECTS.spawnBurst(PLAYER.x, PLAYER.y - 18, '#1e293b', 24, 180);
+        EFFECTS.spawnRing(worldX, worldY, '#f43f5e', range);
+
+        if (candidates.length === 0) {
+          UI.showToast('주변에 대상 적이 없습니다. (1.5초 은신)');
+        } else {
+          UI.showToast(`광역 암살 시전! 대상 ${candidates.length}명`);
+        }
+        UI.syncSkills();
+      },
+
+      executeQStrike() {
+        const alive = PLAYER.buffs.qTargets.filter(e => e.hp > 0);
+        if (alive.length === 0) return;
+        const dmg = Math.round(PLAYER.baseAtk * CONFIG.SKILLS.Q.DAMAGE_MULT);
+        for (const e of alive) {
+          PLAYER.x = e.x - 24;
+          PLAYER.y = e.y;
+          EFFECTS.spawnSlash(e.x, e.y, Math.random() * Math.PI * 2, '#fb7185', 85, true);
+          COMBAT.applyDamageToEnemy(e, dmg, '#fda4af');
+        }
+        GAME_STATE.screenShake = Math.max(GAME_STATE.screenShake, 8);
+      },
+
+      activateW() {
+        if (PLAYER.cooldowns.W > 0 || PLAYER.buffs.wActive) return;
+        const heal = Math.round(PLAYER.maxHp * CONFIG.SKILLS.W.HEAL_RATIO);
+        PLAYER.hp = Math.min(PLAYER.maxHp, PLAYER.hp + heal);
+        PLAYER.buffs.wActive = true;
+        PLAYER.buffs.wTimer = CONFIG.SKILLS.W.DURATION;
+        PLAYER.cooldowns.W = CONFIG.SKILLS.W.COOLDOWN;
+        PLAYER.moveTarget = null;
+        PLAYER.targetEnemy = null;
+        SFX.skillW();
+        EFFECTS.spawnRing(PLAYER.x, PLAYER.y, '#38bdf8', 95);
+        EFFECTS.spawnText(PLAYER.x, PLAYER.y - 58, `+${heal} HP`, '#38bdf8', 17);
+        UI.showToast(`재생·방어 오라 (+${heal} HP, 피해 70% 감소, 우클릭 취소)`);
+        UI.syncSkills();
+      },
+
+      cancelW(enterCooldown = true) {
+        if (!PLAYER.buffs.wActive) return;
+        PLAYER.buffs.wActive = false;
+        PLAYER.buffs.wTimer = 0;
+        if (enterCooldown && PLAYER.cooldowns.W <= 0) {
+          PLAYER.cooldowns.W = CONFIG.SKILLS.W.COOLDOWN;
+        }
+        SFX.cancel();
+        UI.showToast('W 스킬이 취소되었습니다.');
+        UI.syncSkills();
+      },
+
+      activateE() {
+        if (PLAYER.cooldowns.E > 0) return;
+        PLAYER.buffs.eTimer = CONFIG.SKILLS.E.DURATION;
+        PLAYER.cooldowns.E = CONFIG.SKILLS.E.COOLDOWN;
+        SFX.slash(true);
+        EFFECTS.spawnRing(PLAYER.x, PLAYER.y, '#facc15', 75);
+        UI.showToast('강화 검격 활성화! (광역 베기 & 피해 증가)');
+        UI.syncSkills();
+      },
+
+      activateR() {
+        if (PLAYER.cooldowns.R > 0) return;
+        PLAYER.buffs.rTimer = CONFIG.SKILLS.R.DURATION;
+        PLAYER.cooldowns.R = CONFIG.SKILLS.R.COOLDOWN;
+        PLAYER.ultGauge = 0;
+        SFX.skillR();
+        EFFECTS.spawnRing(PLAYER.x, PLAYER.y, '#e879f9', 150);
+        EFFECTS.spawnBurst(PLAYER.x, PLAYER.y - 20, '#e879f9', 36, 280);
+        GAME_STATE.screenShake = 12;
+        UI.showToast('귀신연무 궁극기 발동! (이속·공속 대폭 상승)');
+        UI.syncSkills();
+      },
+    };
+
+    // =========================================================================
+    // 9. ENEMY & BOSS AI — 일반 적, 정예 병사, 보스 AI 및 패턴
+    // =========================================================================
+    function createEnemy(typeKey, x, y, stageNum) {
+      const def = CONFIG.ENEMY_TYPES[typeKey];
+      const scale = Math.pow(1.22, stageNum - 1);
+      const bossMult = def.isBoss ? (typeKey === 'finalBoss' ? 11.5 : 6.2) : (def.isElite ? 2.8 : 1.0);
+      const maxHp = Math.round(95 * scale * bossMult);
+      const atk = Math.round(14 * Math.pow(1.15, stageNum - 1) * (def.isBoss ? 2.2 : def.isElite ? 1.55 : 1.0));
+      return {
+        id: Math.random().toString(36).slice(2, 9),
+        typeKey,
+        name: def.name,
+        x, y,
+        radius: def.radius,
+        color: def.color,
+        accent: def.accent,
+        speed: def.speed,
+        range: def.range,
+        atkCd: def.atkCd,
+        atkTimer: 0.6 + Math.random() * 0.6,
+        projSpeed: def.projSpeed,
+        isRanged: def.isRanged,
+        isElite: def.isElite,
+        isBoss: def.isBoss,
+        maxHp,
+        hp: maxHp,
+        atk,
+        expReward: Math.round(28 * scale * bossMult),
+        goldReward: Math.round(22 * scale * bossMult),
+        hitFlash: 0,
+        patternTimer: 3.2,
+        dashTimer: 0,
+        dashVx: 0,
+        dashVy: 0,
+        animTime: Math.random() * 10,
+      };
+    }
+
+    const ENEMY_SYSTEM = {
+      projectiles: [],
+
+      clear() {
+        this.projectiles.length = 0;
+      },
+
+      update(dt) {
+        const canTargetPlayer = !PLAYER.isStealthed() && PLAYER.state !== 'DEAD';
+
+        for (const e of STAGE.enemies) {
+          if (e.hp <= 0) continue;
+          e.animTime += dt;
+          if (e.hitFlash > 0) e.hitFlash -= dt;
+          if (e.atkTimer > 0) e.atkTimer -= dt;
+
+          // Boss Dash Pattern
+          if (e.dashTimer > 0) {
+            e.dashTimer -= dt;
+            const next = MAP.resolveCircleCollision(e.x + e.dashVx * dt, e.y + e.dashVy * dt, e.radius);
+            e.x = next.x;
+            e.y = next.y;
+            if (Math.random() < 0.6) EFFECTS.spawnBurst(e.x, e.y - 12, e.accent, 2, 70);
+            if (canTargetPlayer && Math.hypot(PLAYER.x - e.x, PLAYER.y - e.y) < e.radius + PLAYER.radius + 10) {
+              PLAYER.takeDamage(e.atk * 1.45);
+              e.dashTimer = 0;
+            }
+            continue;
+          }
+
+          if (!canTargetPlayer) continue;
+
+          const dx = PLAYER.x - e.x;
+          const dy = PLAYER.y - e.y;
+          const dist = Math.hypot(dx, dy) || 1;
+
+          // Boss special patterns
+          if (e.isBoss) {
+            e.patternTimer -= dt;
+            if (e.patternTimer <= 0) {
+              e.patternTimer = e.typeKey === 'finalBoss' ? 3.2 : 4.2;
+              if (Math.random() < 0.55) {
+                // Dash charge
+                e.dashTimer = 0.36;
+                e.dashVx = (dx / dist) * 560;
+                e.dashVy = (dy / dist) * 560;
+                EFFECTS.spawnRing(e.x, e.y, e.accent, 90);
+                UI.showToast(`${e.name}의 돌진 패턴!`);
+              } else {
+                // Radial dark blades
+                const count = e.typeKey === 'finalBoss' ? 12 : 8;
+                for (let i = 0; i < count; i++) {
+                  const ang = (i / count) * Math.PI * 2;
+                  this.projectiles.push({
+                    x: e.x, y: e.y - 14,
+                    vx: Math.cos(ang) * 280,
+                    vy: Math.sin(ang) * 280,
+                    dmg: e.atk * 0.9,
+                    color: e.accent,
+                    life: 2.6,
+                  });
+                }
+                EFFECTS.spawnRing(e.x, e.y, e.accent, 110);
+              }
+              continue;
+            }
+          }
+
+          if (dist > e.range) {
+            const next = MAP.resolveCircleCollision(e.x + (dx / dist) * e.speed * dt, e.y + (dy / dist) * e.speed * dt, e.radius);
+            e.x = next.x;
+            e.y = next.y;
+          } else if (e.atkTimer <= 0) {
+            e.atkTimer = e.atkCd;
+            if (e.isRanged) {
+              this.projectiles.push({
+                x: e.x, y: e.y - 14,
+                vx: (dx / dist) * e.projSpeed,
+                vy: (dy / dist) * e.projSpeed,
+                dmg: e.atk,
+                color: e.accent,
+                life: 2.4,
+              });
+            } else {
+              EFFECTS.spawnSlash(e.x, e.y, Math.atan2(dy, dx), e.accent, e.range * 0.75, false);
+              PLAYER.takeDamage(e.atk);
+            }
+          }
+        }
+
+        // Projectiles
+        for (let i = this.projectiles.length - 1; i >= 0; i--) {
+          const p = this.projectiles[i];
+          p.x += p.vx * dt;
+          p.y += p.vy * dt;
+          p.life -= dt;
+          if (canTargetPlayer && Math.hypot(PLAYER.x - p.x, PLAYER.y - (p.y + 14)) < PLAYER.radius + 8) {
+            PLAYER.takeDamage(p.dmg);
+            this.projectiles.splice(i, 1);
+            continue;
+          }
+          if (p.life <= 0) this.projectiles.splice(i, 1);
+        }
+      },
+
+      drawEnemy(ctx, e) {
+        if (e.hp <= 0) return;
+        const bob = Math.sin(e.animTime * 6) * -2.5;
+
+        // Selection ring if targeted
+        if (PLAYER.targetEnemy === e) {
+          ctx.save();
+          ctx.strokeStyle = '#f43f5e';
+          ctx.lineWidth = 2.5;
+          ctx.beginPath();
+          ctx.ellipse(e.x, e.y, e.radius + 10, (e.radius + 10) * CONFIG.ISO_SCALE_Y, 0, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        // Shadow
+        ctx.save();
+        ctx.fillStyle = 'rgba(0,0,0,0.45)';
+        ctx.beginPath();
+        ctx.ellipse(e.x, e.y + 4, e.radius * 0.95, e.radius * 0.45, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Body
+        ctx.translate(e.x, e.y);
+        ctx.fillStyle = e.hitFlash > 0 ? '#ffffff' : e.color;
+        ctx.strokeStyle = e.accent;
+        ctx.lineWidth = e.isBoss ? 3 : (e.isElite ? 2.2 : 1.4);
+        ctx.beginPath();
+        ctx.ellipse(0, -e.radius * 0.9 + bob, e.radius * 0.85, e.radius * 1.15, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        // Eyes
+        ctx.fillStyle = e.accent;
+        ctx.beginPath();
+        ctx.arc(-6, -e.radius * 1.1 + bob, e.isBoss ? 4 : 2.5, 0, Math.PI * 2);
+        ctx.arc(6, -e.radius * 1.1 + bob, e.isBoss ? 4 : 2.5, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Mini HP bar for non-boss
+        if (!e.isBoss) {
+          const w = e.radius * 2.2;
+          const pct = Math.max(0, e.hp / e.maxHp);
+          ctx.fillStyle = 'rgba(0,0,0,0.7)';
+          ctx.fillRect(-w / 2, -e.radius * 2.35 + bob, w, 5);
+          ctx.fillStyle = e.isElite ? '#fb7185' : '#ef4444';
+          ctx.fillRect(-w / 2, -e.radius * 2.35 + bob, w * pct, 5);
+        }
+        ctx.restore();
+      },
+
+      drawProjectiles(ctx) {
+        for (const p of this.projectiles) {
+          ctx.save();
+          ctx.fillStyle = p.color;
+          ctx.shadowColor = p.color;
+          ctx.shadowBlur = 10;
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, 6.5, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+      },
+    };
+
+    // =========================================================================
+    // 10. MAP — 스테이지별 맵과 충돌 처리
+    // =========================================================================
+    const MAP = {
+      obstacles: [],
+      floorTint: '#141722',
+      gridColor: 'rgba(255,255,255,0.04)',
+
+      buildForStage(stageIdx) {
+        const themes = [
+          { floor: '#141722', grid: 'rgba(225,29,72,0.06)' },
+          { floor: '#121a1d', grid: 'rgba(56,189,248,0.05)' },
+          { floor: '#1b141a', grid: 'rgba(244,63,94,0.07)' },
+          { floor: '#181612', grid: 'rgba(251,191,36,0.06)' },
+        ];
+        const t = themes[stageIdx % themes.length];
+        this.floorTint = t.floor;
+        this.gridColor = t.grid;
+
+        this.obstacles = [];
+        if (stageIdx !== 5 && stageIdx !== 11) {
+          const count = 4 + (stageIdx % 3);
+          for (let i = 0; i < count; i++) {
+            const ang = (i / count) * Math.PI * 2 + 0.4;
+            const dist = 280 + (i % 2) * 140;
+            const ox = CONFIG.WORLD_WIDTH / 2 + Math.cos(ang) * dist;
+            const oy = CONFIG.WORLD_HEIGHT / 2 + Math.sin(ang) * dist * 0.75;
+            this.obstacles.push({ x: ox, y: oy, r: 44 + (i % 2) * 16 });
+          }
+        }
+      },
+
+      resolveCircleCollision(x, y, radius) {
+        const pad = 70 + radius;
+        let nx = Math.max(pad, Math.min(CONFIG.WORLD_WIDTH - pad, x));
+        let ny = Math.max(pad, Math.min(CONFIG.WORLD_HEIGHT - pad, y));
+        for (const o of this.obstacles) {
+          const dx = nx - o.x;
+          const dy = ny - o.y;
+          const dist = Math.hypot(dx, dy) || 0.001;
+          const minD = radius + o.r;
+          if (dist < minD) {
+            nx = o.x + (dx / dist) * minD;
+            ny = o.y + (dy / dist) * minD;
+          }
+        }
+        return { x: nx, y: ny };
+      },
+
+      draw(ctx) {
+        ctx.fillStyle = this.floorTint;
+        ctx.fillRect(0, 0, CONFIG.WORLD_WIDTH, CONFIG.WORLD_HEIGHT);
+
+        // 2.5D Quarter-view floor grid
+        ctx.strokeStyle = this.gridColor;
+        ctx.lineWidth = 1;
+        const step = 90;
+        for (let x = 0; x <= CONFIG.WORLD_WIDTH; x += step) {
+          ctx.beginPath();
+          ctx.moveTo(x, 0);
+          ctx.lineTo(x, CONFIG.WORLD_HEIGHT);
+          ctx.stroke();
+        }
+        for (let y = 0; y <= CONFIG.WORLD_HEIGHT; y += step * CONFIG.ISO_SCALE_Y) {
+          ctx.beginPath();
+          ctx.moveTo(0, y);
+          ctx.lineTo(CONFIG.WORLD_WIDTH, y);
+          ctx.stroke();
+        }
+
+        // Arena border
+        ctx.strokeStyle = 'rgba(212, 175, 55, 0.25)';
+        ctx.lineWidth = 4;
+        ctx.strokeRect(64, 64, CONFIG.WORLD_WIDTH - 128, CONFIG.WORLD_HEIGHT - 128);
+
+        // Pillars / Obstacles
+        for (const o of this.obstacles) {
+          ctx.save();
+          ctx.fillStyle = 'rgba(0,0,0,0.45)';
+          ctx.beginPath();
+          ctx.ellipse(o.x, o.y + 8, o.r * 1.1, o.r * 0.6, 0, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.fillStyle = '#242938';
+          ctx.strokeStyle = 'rgba(255,255,255,0.16)';
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.arc(o.x, o.y - 16, o.r * 0.85, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+          ctx.restore();
+        }
+      },
+    };
+
+    // =========================================================================
+    // 11. STAGE — 12개 스테이지 생성, 진행, 클리어 및 전환
+    // =========================================================================
+    const STAGE_DEFS = [
+      { name: '붉은 안개의 외곽', enemies: ['grunt', 'grunt', 'grunt', 'melee', 'melee'] },
+      { name: '잊혀진 병영', enemies: ['melee', 'melee', 'melee', 'ranged', 'ranged'] },
+      { name: '속삭이는 묘지', enemies: ['grunt', 'grunt', 'ranged', 'ranged', 'elite'] },
+      { name: '고대 수로의 길', enemies: ['melee', 'melee', 'ranged', 'ranged', 'elite', 'grunt'] },
+      { name: '피의 성문 앞', enemies: ['melee', 'melee', 'elite', 'elite', 'ranged', 'ranged'] },
+      { name: '중간 보스: 심연의 집행자', enemies: ['midBoss', 'ranged', 'ranged'] },
+      { name: '검은 유리 회랑', enemies: ['elite', 'elite', 'melee', 'melee', 'ranged', 'ranged'] },
+      { name: '파멸의 제단', enemies: ['grunt', 'melee', 'melee', 'elite', 'elite', 'elite'] },
+      { name: '망각의 첨탑', enemies: ['ranged', 'ranged', 'ranged', 'elite', 'elite', 'melee'] },
+      { name: '황금 감옥의 문', enemies: ['elite', 'elite', 'elite', 'melee', 'melee', 'ranged'] },
+      { name: '최후의 결전 전야', enemies: ['elite', 'elite', 'elite', 'elite', 'ranged', 'ranged'] },
+      { name: '최종 보스: 황혼의 검성 카이론', enemies: ['finalBoss', 'elite', 'elite'] },
+    ];
+
+    const STAGE = {
+      enemies: [],
+      cleared: false,
+
+      load(idx, showTransition = true) {
+        GAME_STATE.stageIndex = Math.max(0, Math.min(11, idx));
+        GAME_STATE.mode = 'PLAYING';
+        GAME_STATE.pendingSkillTarget = null;
+        this.cleared = false;
+
+        const def = STAGE_DEFS[GAME_STATE.stageIndex];
+        MAP.buildForStage(GAME_STATE.stageIndex);
+        ENEMY_SYSTEM.clear();
+        EFFECTS.clear();
+        PASSIVE.queuedSecondHit = null;
+
+        PLAYER.resetForStage(CONFIG.WORLD_WIDTH / 2, CONFIG.WORLD_HEIGHT / 2 + 220);
+        camera.x = PLAYER.x;
+        camera.y = PLAYER.y;
+
+        this.enemies = def.enemies.map((typeKey, i) => {
+          const isBoss = typeKey === 'midBoss' || typeKey === 'finalBoss';
+          const ang = (i / Math.max(1, def.enemies.length)) * Math.PI * 2;
+          const dist = isBoss ? 0 : 280 + (i % 2) * 120;
+          const ex = isBoss ? CONFIG.WORLD_WIDTH / 2 : CONFIG.WORLD_WIDTH / 2 + Math.cos(ang) * dist;
+          const ey = isBoss ? CONFIG.WORLD_HEIGHT / 2 - 180 : CONFIG.WORLD_HEIGHT / 2 - 120 + Math.sin(ang) * dist * 0.65;
+          return createEnemy(typeKey, ex, ey, GAME_STATE.stageIndex + 1);
+        });
+
+        if (showTransition) {
+          UI.playTransition(`STAGE ${GAME_STATE.stageIndex + 1} / 12`, def.name);
+        }
+        UI.hideModal();
+        UI.syncAll();
+      },
+
+      checkClearCondition() {
+        if (this.cleared) return;
+        const boss = this.enemies.find(e => e.isBoss);
+        const allCleared = boss ? boss.hp <= 0 : this.enemies.every(e => e.hp <= 0);
+        if (!allCleared) return;
+
+        this.cleared = true;
+        if (GAME_STATE.stageIndex === 11) {
+          GAME_STATE.mode = 'VICTORY';
+          UI.showModal('FINAL VICTORY', '최종 보스 처치 — 게임 클리어!', '황혼의 검성 카이론을 쓰러뜨리고 12막의 연대기를 완성했습니다.', true);
+        } else {
+          GAME_STATE.mode = 'STAGE_CLEAR';
+          UI.showModal('STAGE CLEAR', `스테이지 ${GAME_STATE.stageIndex + 1} 클리어`, `${STAGE_DEFS[GAME_STATE.stageIndex].name}의 적을 모두 처치했습니다.`, false);
+        }
+      },
+    };
+
+    // =========================================================================
+    // 12. INPUT — 마우스/키보드 입력 및 조작 우선순위 처리
+    // =========================================================================
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+
+    function screenToWorld(sx, sy) {
+      return {
+        x: sx - canvas.width / 2 + camera.x,
+        y: sy - canvas.height / 2 + camera.y,
+      };
+    }
+
+    canvas.addEventListener('mousemove', (e) => {
+      const rect = canvas.getBoundingClientRect();
+      GAME_STATE.mouse.x = e.clientX - rect.left;
+      GAME_STATE.mouse.y = e.clientY - rect.top;
+      const w = screenToWorld(GAME_STATE.mouse.x, GAME_STATE.mouse.y);
+      GAME_STATE.mouse.worldX = w.x;
+      GAME_STATE.mouse.worldY = w.y;
+    });
+
+    canvas.addEventListener('mousedown', (e) => {
+      if (GAME_STATE.mode !== 'PLAYING' || PLAYER.state === 'DEAD') return;
+      const rect = canvas.getBoundingClientRect();
+      const sx = e.clientX - rect.left;
+      const sy = e.clientY - rect.top;
+      const w = screenToWorld(sx, sy);
+
+      // Left Click: Skill Targeting ONLY
+      if (e.button === 0) {
+        if (GAME_STATE.pendingSkillTarget === 'Q') {
+          SKILL.castQAt(w.x, w.y);
+        }
+        return;
+      }
+
+      // Right Click:
+      if (e.button === 2) {
+        // Priority 1: Cancel W if active (do NOT move or attack)
+        if (PLAYER.buffs.wActive) {
+          SKILL.cancelW(true);
+          return;
+        }
+        // Cancel pending skill target on right click
+        if (GAME_STATE.pendingSkillTarget) {
+          SKILL.cancelTargeting();
+        }
+        // Priority 2: Target enemy if clicked
+        const clickedEnemy = STAGE.enemies.find(en =>
+          en.hp > 0 && Math.hypot(en.x - w.x, en.y - 16 - w.y) <= en.radius + 18
+        );
+        if (clickedEnemy) {
+          PLAYER.targetEnemy = clickedEnemy;
+          PLAYER.moveTarget = null;
+        } else {
+          PLAYER.targetEnemy = null;
+          PLAYER.moveTarget = MAP.resolveCircleCollision(w.x, w.y, PLAYER.radius);
+          EFFECTS.spawnRing(PLAYER.moveTarget.x, PLAYER.moveTarget.y, 'rgba(255,255,255,0.45)', 24);
+        }
+      }
+    });
+
+    window.addEventListener('keydown', (e) => {
+      const k = e.key.toLowerCase();
+      if (k === 'q') SKILL.startTargeting('Q');
+      else if (k === 'w') SKILL.startTargeting('W');
+      else if (k === 'e') SKILL.startTargeting('E');
+      else if (k === 'r') SKILL.startTargeting('R');
+      else if (k === 'g') UI.toggleShop();
+      else if (e.key === 'Escape') SKILL.cancelTargeting();
+    });
+
+    // =========================================================================
+    // 13. UI — 화면 인터페이스 동기화
+    // =========================================================================
+    const UI = {
+      showToast(msg) {
+        const el = document.getElementById('statusToast');
+        el.textContent = msg;
+        el.style.opacity = '1';
+        GAME_STATE.toastTimer = 2.0;
+      },
+
+      playTransition(title, sub) {
+        const curtain = document.getElementById('transitionCurtain');
+        document.getElementById('transitionTitle').textContent = title;
+        document.getElementById('transitionSub').textContent = sub;
+        curtain.style.opacity = '1';
+        GAME_STATE.transitionTimer = 0.85;
+      },
+
+      toggleShop() {
+        GAME_STATE.shopOpen = !GAME_STATE.shopOpen;
+        document.getElementById('upgradePanel').classList.toggle('hidden', !GAME_STATE.shopOpen);
+        this.syncShop();
+      },
+
+      showModal(badge, title, desc, isFinalVictory) {
+        document.getElementById('modalBadge').textContent = badge;
+        document.getElementById('modalTitle').textContent = title;
+        document.getElementById('modalDesc').textContent = desc;
+        document.getElementById('statLevel').textContent = `Lv.${PROGRESSION.level}`;
+        document.getElementById('statGold').textContent = `${PROGRESSION.gold}G`;
+        document.getElementById('statKills').textContent = `${GAME_STATE.totalKills}`;
+        const nextBtn = document.getElementById('btnNextStage');
+        nextBtn.classList.toggle('hidden', GAME_STATE.mode !== 'STAGE_CLEAR' || isFinalVictory);
+        document.getElementById('modalOverlay').classList.remove('hidden');
+      },
+
+      hideModal() {
+        document.getElementById('modalOverlay').classList.add('hidden');
+      },
+
+      syncSkills() {
+        for (const k of ['Q', 'W', 'E', 'R']) {
+          const cd = PLAYER.cooldowns[k];
+          const overlay = document.getElementById(`cd${k}`);
+          const slot = document.querySelector(`.skill-slot[data-skill="${k}"]`);
+          overlay.classList.toggle('hidden', cd <= 0);
+          if (cd > 0) overlay.textContent = cd.toFixed(1);
+          slot.classList.toggle('ready', cd <= 0);
+          slot.classList.toggle('targeting', k === 'Q' && GAME_STATE.pendingSkillTarget === 'Q');
+          slot.classList.toggle('active-buff', (k === 'W' && PLAYER.buffs.wActive) || (k === 'E' && PLAYER.buffs.eTimer > 0) || (k === 'R' && PLAYER.buffs.rTimer > 0));
+        }
+      },
+
+      syncShop() {
+        document.getElementById('shopGold').textContent = `${PROGRESSION.gold} G`;
+        for (const stat of ['atk', 'hp', 'spd']) {
+          const cost = PROGRESSION.getUpgradeCost(stat);
+          const lvl = PROGRESSION.upgrades[stat] + 1;
+          const cap = stat.charAt(0).toUpperCase() + stat.slice(1);
+          document.getElementById(`lvl${cap}`).textContent = `Lv.${lvl}`;
+          document.getElementById(`cost${cap}`).textContent = `${cost}G`;
+          document.getElementById(`upg${cap}`).disabled = PROGRESSION.gold < cost;
+        }
+        document.getElementById('valAtk').textContent = `현재: ${Math.round(PLAYER.getAtk())}`;
+        document.getElementById('valHp').textContent = `현재: ${PLAYER.maxHp}`;
+        document.getElementById('valSpd').textContent = `현재: ${Math.round(PLAYER.baseSpeed)}`;
+      },
+
+      syncAll() {
+        const sIdx = GAME_STATE.stageIndex;
+        const aliveCount = STAGE.enemies.filter(e => e.hp > 0).length;
+        document.getElementById('hudStage').textContent = `STAGE ${sIdx + 1} / 12`;
+        document.getElementById('hudStageName').textContent = STAGE_DEFS[sIdx].name;
+        document.getElementById('hudEnemiesLeft').textContent = `남은 적: ${aliveCount}`;
+
+        // Stage dots
+        const dotsEl = document.getElementById('hudStageDots');
+        if (dotsEl.children.length !== 12) {
+          dotsEl.innerHTML = '';
+          for (let i = 0; i < 12; i++) {
+            const d = document.createElement('span');
+            d.className = 'w-2 h-2 rounded-full transition-all';
+            dotsEl.appendChild(d);
+          }
+        }
+        Array.from(dotsEl.children).forEach((d, i) => {
+          d.className = 'h-2 rounded-full transition-all ' + (
+            i < sIdx ? 'w-2 bg-amber-400' :
+            i === sIdx ? 'w-5 bg-rose-500' : 'w-2 bg-zinc-700'
+          );
+        });
+
+        // Boss HUD
+        const boss = STAGE.enemies.find(e => e.isBoss && e.hp > 0);
+        const bossHud = document.getElementById('bossHud');
+        bossHud.classList.toggle('hidden', !boss);
+        if (boss) {
+          document.getElementById('bossName').textContent = boss.name;
+          document.getElementById('bossHpText').textContent = `${Math.max(0, Math.ceil(boss.hp))} / ${boss.maxHp}`;
+          document.getElementById('bossHpFill').style.width = `${Math.max(0, (boss.hp / boss.maxHp) * 100)}%`;
+        }
+
+        // Player Vitals
+        document.getElementById('hudLevel').textContent = `Lv.${PROGRESSION.level}`;
+        document.getElementById('hudGold').textContent = `${PROGRESSION.gold} G`;
+        document.getElementById('hudTarget').textContent = `대상: ${PLAYER.targetEnemy ? PLAYER.targetEnemy.name : '없음'}`;
+        document.getElementById('hudHpText').textContent = `${Math.ceil(PLAYER.hp)} / ${PLAYER.maxHp}`;
+        document.getElementById('hudHpFill').style.width = `${Math.max(0, (PLAYER.hp / PLAYER.maxHp) * 100)}%`;
+        document.getElementById('hudExpText').textContent = `${PROGRESSION.exp} / ${PROGRESSION.expToNext}`;
+        document.getElementById('hudExpFill').style.width = `${Math.min(100, (PROGRESSION.exp / PROGRESSION.expToNext) * 100)}%`;
+
+        // Passive
+        const pBadge = document.getElementById('passiveBadge');
+        document.getElementById('passiveText').textContent = `${PASSIVE.counter} / 3`;
+        document.getElementById('passiveSub').textContent = PASSIVE.armed ? '2연속 준비!' : '대기';
+        pBadge.classList.toggle('passive-ready', PASSIVE.armed);
+
+        // Ult gauge
+        const ult = Math.round(PLAYER.ultGauge);
+        document.getElementById('ultPct').textContent = `${ult}%`;
+        document.getElementById('ultBar').style.width = `${ult}%`;
+
+        this.syncSkills();
+        if (GAME_STATE.shopOpen) this.syncShop();
+      },
+    };
+
+    // Bind UI Buttons
+    document.querySelectorAll('.skill-slot').forEach(btn => {
+      btn.addEventListener('click', () => SKILL.startTargeting(btn.dataset.skill));
+    });
+    document.getElementById('btnToggleShop').addEventListener('click', () => UI.toggleShop());
+    document.getElementById('btnSound').addEventListener('click', (e) => {
+      const on = SFX.toggle();
+      e.target.textContent = `SFX: ${on ? 'ON' : 'OFF'}`;
+    });
+    document.getElementById('upgAtk').addEventListener('click', () => PROGRESSION.buyUpgrade('atk'));
+    document.getElementById('upgHp').addEventListener('click', () => PROGRESSION.buyUpgrade('hp'));
+    document.getElementById('upgSpd').addEventListener('click', () => PROGRESSION.buyUpgrade('spd'));
+
+    document.getElementById('btnNextStage').addEventListener('click', () => {
+      STAGE.load(GAME_STATE.stageIndex + 1, true);
+    });
+    const restartGame = () => {
+      GAME_STATE.totalKills = 0;
+      PLAYER.resetFull();
+      STAGE.load(0, true);
+    };
+    document.getElementById('btnModalRestart').addEventListener('click', restartGame);
+    document.getElementById('btnRestartTop').addEventListener('click', restartGame);
+
+    // =========================================================================
+    // 14. GAME LOOP — update, draw, requestAnimationFrame
+    // =========================================================================
+    function resizeCanvas() {
+      canvas.width = window.innerWidth;
+      canvas.height = window.innerHeight;
+    }
+    window.addEventListener('resize', resizeCanvas);
+    resizeCanvas();
+
+    function update(dt) {
+      GAME_STATE.time += dt;
+
+      if (GAME_STATE.toastTimer > 0) {
+        GAME_STATE.toastTimer -= dt;
+        if (GAME_STATE.toastTimer <= 0) {
+          document.getElementById('statusToast').style.opacity = '0';
+        }
+      }
+
+      if (GAME_STATE.transitionTimer > 0) {
+        GAME_STATE.transitionTimer -= dt;
+        if (GAME_STATE.transitionTimer <= 0) {
+          document.getElementById('transitionCurtain').style.opacity = '0';
+        }
+      }
+
+      if (GAME_STATE.screenShake > 0) {
+        GAME_STATE.screenShake = Math.max(0, GAME_STATE.screenShake - dt * 28);
+      }
+
+      EFFECTS.update(dt);
+
+      if (GAME_STATE.mode === 'PLAYING') {
+        PASSIVE.update(dt);
+        PLAYER.update(dt);
+        ENEMY_SYSTEM.update(dt);
+      }
+
+      // Smooth camera follow
+      camera.x += (PLAYER.x - camera.x) * camera.lerp;
+      camera.y += (PLAYER.y - camera.y) * camera.lerp;
+
+      UI.syncAll();
+    }
+
+    function draw() {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+      ctx.save();
+      const shakeX = (Math.random() - 0.5) * GAME_STATE.screenShake * 2;
+      const shakeY = (Math.random() - 0.5) * GAME_STATE.screenShake * 2;
+      ctx.translate(canvas.width / 2 - camera.x + shakeX, canvas.height / 2 - camera.y + shakeY);
+
+      MAP.draw(ctx);
+
+      // Q Targeting Range Preview
+      if (GAME_STATE.pendingSkillTarget === 'Q') {
+        const range = CONFIG.PLAYER.ATTACK_RANGE * CONFIG.SKILLS.Q.RANGE_MULT;
+        ctx.save();
+        ctx.strokeStyle = '#fbbf24';
+        ctx.fillStyle = 'rgba(251, 191, 36, 0.10)';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.ellipse(GAME_STATE.mouse.worldX, GAME_STATE.mouse.worldY, range, range * CONFIG.ISO_SCALE_Y, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // Move target marker
+      if (PLAYER.moveTarget) {
+        ctx.save();
+        ctx.strokeStyle = 'rgba(251, 113, 133, 0.7)';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.ellipse(PLAYER.moveTarget.x, PLAYER.moveTarget.y, 14, 14 * CONFIG.ISO_SCALE_Y, 0, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // Depth-sorted entities (2.5D Quarter-view)
+      const renderables = [];
+      for (const e of STAGE.enemies) {
+        if (e.hp > 0) renderables.push({ y: e.y, draw: () => ENEMY_SYSTEM.drawEnemy(ctx, e) });
+      }
+      renderables.push({ y: PLAYER.y, draw: () => PLAYER.draw(ctx) });
+      renderables.sort((a, b) => a.y - b.y);
+      for (const r of renderables) r.draw();
+
+      ENEMY_SYSTEM.drawProjectiles(ctx);
+      EFFECTS.draw(ctx);
+
+      ctx.restore();
+    }
+
+    let lastTime = performance.now();
+    function loop(now) {
+      const dt = Math.min(0.05, (now - lastTime) / 1000);
+      lastTime = now;
+      update(dt);
+      draw();
+      requestAnimationFrame(loop);
+    }
+
+    // Boot
+    PLAYER.recalcStats(true);
+    STAGE.load(0, true);
+    requestAnimationFrame(loop);
+  })();
+  </script>
+</body>
+</html>
