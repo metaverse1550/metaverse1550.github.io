@@ -1,0 +1,1419 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>지천이의 푸드트럭 - 1인칭 요리 시뮬레이션</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;600;700;900&display=swap" rel="stylesheet">
+  <style>
+    * { box-sizing: border-box; user-select: none; -webkit-user-select: none; }
+    body {
+      margin: 0;
+      padding: 0;
+      overflow: hidden;
+      background: #14171d;
+      font-family: 'Noto Sans KR', sans-serif;
+      color: #f8fafc;
+    }
+    #game-wrapper {
+      position: relative;
+      width: 100vw;
+      height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: radial-gradient(circle at center, #222732 0%, #0f1218 100%);
+    }
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      cursor: grab;
+    }
+    canvas.dragging { cursor: grabbing; }
+    canvas.knife-mode { cursor: crosshair; }
+
+    /* 유리 질감 UI 패널 */
+    .glass-panel {
+      background: rgba(17, 24, 39, 0.82);
+      backdrop-filter: blur(8px);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+    }
+    .btn-game {
+      transition: transform 0.1s ease, filter 0.15s ease;
+    }
+    .btn-game:hover { filter: brightness(1.1); transform: translateY(-1px); }
+    .btn-game:active { transform: translateY(1px) scale(0.98); }
+
+    /* 스크롤바 커스텀 */
+    ::-webkit-scrollbar { width: 5px; height: 5px; }
+    ::-webkit-scrollbar-track { background: rgba(0,0,0,0.2); }
+    ::-webkit-scrollbar-thumb { background: rgba(251,191,36,0.6); border-radius: 99px; }
+
+    @keyframes floatUp {
+      0% { opacity: 1; transform: translateY(0) scale(1); }
+      100% { opacity: 0; transform: translateY(-48px) scale(1.1); }
+    }
+    .toast-msg {
+      animation: fadeOut 2.2s forwards;
+    }
+    @keyframes fadeOut {
+      0%, 70% { opacity: 1; transform: translateY(0); }
+      100% { opacity: 0; transform: translateY(-12px); }
+    }
+  </style>
+</head>
+<body>
+  <div id="game-wrapper">
+    <!-- 메인 게임 캔버스 -->
+    <canvas id="gameCanvas"></canvas>
+
+    <!-- 상단 HUD -->
+    <div class="pointer-events-none fixed top-2 left-2 right-2 flex items-start justify-between gap-2 z-20">
+      <!-- 왼쪽: 재화, 만족도, 조작 힌트 -->
+      <div class="pointer-events-auto flex flex-wrap items-center gap-2">
+        <div class="glass-panel rounded-xl px-4 py-2 flex items-center gap-3">
+          <div class="text-sm font-black text-amber-300 tracking-tight pr-1">🚚 지천이의 푸드트럭</div>
+          <div class="h-7 w-px bg-white/15"></div>
+          <div>
+            <div class="text-[10px] text-amber-300 font-bold tracking-wider">보유 금액</div>
+            <div id="ui-money" class="text-xl font-black text-amber-400">₩0</div>
+          </div>
+          <div class="h-7 w-px bg-white/15"></div>
+          <div>
+            <div class="text-[10px] text-emerald-300 font-bold tracking-wider">평판 / 만족도</div>
+            <div id="ui-rep" class="text-sm font-bold text-emerald-300">★ 100%</div>
+          </div>
+          <div class="h-7 w-px bg-white/15"></div>
+          <div>
+            <div class="text-[10px] text-sky-300 font-bold tracking-wider">완료 주문</div>
+            <div id="ui-served" class="text-sm font-bold text-sky-200">0건</div>
+          </div>
+        </div>
+
+        <button id="btn-recipe-book" class="btn-game glass-panel rounded-xl px-3.5 py-2.5 text-xs font-bold text-amber-200 hover:text-white flex items-center gap-1.5 border-amber-400/40">
+          📖 레시피 도감
+        </button>
+        <button id="btn-clear-trash" class="btn-game glass-panel rounded-xl px-3 py-2.5 text-xs font-bold text-rose-300 hover:text-white flex items-center gap-1 border-rose-400/30" title="도마/팬/냄비/접시 비우기">
+          🗑️ 작업대 비우기
+        </button>
+        <button id="btn-reset-game" class="btn-game glass-panel rounded-xl px-3 py-2.5 text-xs font-bold text-slate-300 hover:text-white border-white/20">
+          🔄 재시작
+        </button>
+      </div>
+
+      <!-- 오른쪽: 현재 도구 / 상태 표시 -->
+      <div class="pointer-events-auto glass-panel rounded-xl px-3.5 py-2 text-right hidden sm:block">
+        <div class="text-[10px] text-slate-300 font-semibold">현재 조리 가이드</div>
+        <div id="ui-hint" class="text-xs font-bold text-amber-300">재료를 드래그하여 도마(칼질) 또는 팬/냄비에 올려주세요!</div>
+      </div>
+    </div>
+
+    <!-- 우측 주문 목록 패널 (방문 손님 & 배달 주문) -->
+    <div class="pointer-events-none fixed top-20 right-2 w-48 max-h-[55vh] flex flex-col gap-1.5 z-20">
+      <div class="pointer-events-auto glass-panel rounded-xl p-2 flex flex-col min-h-0">
+        <div class="flex items-center justify-between mb-1.5">
+          <span class="text-[11px] font-black text-amber-300">🧾 접수된 주문</span>
+          <span id="ui-order-count" class="text-[9px] bg-amber-500/20 text-amber-200 px-1.5 py-0.5 rounded-full font-bold">0건</span>
+        </div>
+        <div id="ui-orders-list" class="overflow-y-auto space-y-1.5 pr-1 max-h-[45vh]">
+          <!-- 동적 생성 -->
+        </div>
+      </div>
+    </div>
+
+    <!-- 하단 컨트롤 바 (도구 선택 & 배달 서빙) -->
+    <div class="pointer-events-none fixed bottom-2 left-2 right-2 flex items-center justify-between gap-2 z-20">
+      <div class="pointer-events-auto glass-panel rounded-xl px-3 py-2 flex items-center gap-2 text-xs">
+        <span class="font-bold text-slate-300">조리 상태:</span>
+        <span id="ui-cooking-status" class="font-bold text-emerald-300">대기 중</span>
+      </div>
+
+      <div class="pointer-events-auto flex items-center gap-2">
+        <button id="btn-serve-walkin" class="btn-game bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs px-4 py-2.5 rounded-xl shadow-lg border border-emerald-400/50">
+          🍽️ 방문 손님 전달
+        </button>
+        <button id="btn-serve-delivery" class="btn-game bg-sky-600 hover:bg-sky-500 text-white font-bold text-xs px-4 py-2.5 rounded-xl shadow-lg border border-sky-400/50">
+          🛵 배달 포장 전달
+        </button>
+      </div>
+    </div>
+
+    <!-- 토스트 알림 컨테이너 -->
+    <div id="toast-container" class="pointer-events-none fixed top-20 left-1/2 -translate-x-1/2 z-40 flex flex-col items-center gap-1.5"></div>
+
+    <!-- 레시피 도감 & 해금 모달 -->
+    <div id="modal-recipes" class="hidden fixed inset-0 bg-black/70 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+      <div class="glass-panel rounded-2xl w-full max-w-2xl max-h-[82vh] flex flex-col overflow-hidden border border-amber-400/30">
+        <div class="px-5 py-3.5 border-b border-white/10 flex items-center justify-between bg-slate-900/70">
+          <div>
+            <h2 class="text-lg font-black text-amber-300">📖 레시피 도감 & 해금</h2>
+            <p class="text-xs text-slate-300">수익을 모아 새로운 세계 요리 레시피를 해금하세요!</p>
+          </div>
+          <button id="btn-close-recipes" class="btn-game bg-slate-700 hover:bg-slate-600 text-white text-xs font-bold px-3 py-1.5 rounded-lg">닫기</button>
+        </div>
+        <div id="recipe-list-container" class="p-4 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <!-- 동적 생성 -->
+        </div>
+      </div>
+    </div>
+
+    <!-- 재시작 확인 모달 (alert/confirm 대체) -->
+    <div id="modal-reset" class="hidden fixed inset-0 bg-black/70 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+      <div class="glass-panel rounded-2xl w-full max-w-sm p-5 border border-rose-400/40 text-center">
+        <h3 class="text-lg font-black text-rose-300 mb-2">게임을 처음부터 다시 시작할까요?</h3>
+        <p class="text-xs text-slate-300 mb-5">현재 진행 상황(보유 금액, 해금된 레시피, 주문 기록)이 초기화됩니다.</p>
+        <div class="flex justify-center gap-2">
+          <button id="btn-cancel-reset" class="btn-game bg-slate-700 text-white text-xs font-bold px-4 py-2 rounded-lg">취소</button>
+          <button id="btn-confirm-reset" class="btn-game bg-rose-600 text-white text-xs font-bold px-4 py-2 rounded-lg">초기화 후 시작</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    /*************************************************************************
+     * 1. CONFIG: 게임 설정 및 레이아웃 상수
+     *************************************************************************/
+    const CONFIG = {
+      LOGICAL_WIDTH: 1280,
+      LOGICAL_HEIGHT: 720,
+      SAVE_KEY: 'foodtruck_chef_sim_v1',
+      ORDER_SPAWN_INTERVAL: 13.0, // 초 단위 주문 생성 주기
+      MAX_ORDERS: 5,
+      COOK_TIME_FRY: 4.5,         // 프라이팬 기본 조리 시간
+      COOK_TIME_BOIL: 5.0,        // 냄비 기본 조리 시간
+      BURN_TIME: 14.0,            // 과조리(탐) 기준 시간
+      CUT_REQUIRED: 3,            // 칼질 필요 횟수
+    };
+
+    /*************************************************************************
+     * 2. INGREDIENTS: 재료 데이터 (한/중/일/양/디저트 지원)
+     *************************************************************************/
+    const INGREDIENTS = {
+      rice:    { id: 'rice',    name: '밥',     emoji: '🍚', color: '#f8fafc', needsCut: false, desc: '기본 공깃밥' },
+      egg:     { id: 'egg',     name: '계란',   emoji: '🥚', color: '#fef3c7', needsCut: false, desc: '신선한 달걀' },
+      kimchi:  { id: 'kimchi',  name: '김치',   emoji: '🥬', color: '#ef4444', needsCut: true,  desc: '잘 익은 배추김치' },
+      noodle:  { id: 'noodle',  name: '면',     emoji: '🍜', color: '#fde047', needsCut: false, desc: '생면' },
+      beef:    { id: 'beef',    name: '소고기', emoji: '🥩', color: '#b91c1c', needsCut: true,  desc: '신선한 고기' },
+      veggie:  { id: 'veggie',  name: '채소',   emoji: '🥕', color: '#f97316', needsCut: true,  desc: '당근/파 모둠' },
+      bread:   { id: 'bread',   name: '빵',     emoji: '🍞', color: '#d97706', needsCut: false, desc: '버거번/식빵' },
+      cheese:  { id: 'cheese',  name: '치즈',   emoji: '🧀', color: '#facc15', needsCut: false, desc: '체다치즈' },
+      fish:    { id: 'fish',    name: '연어',   emoji: '🐟', color: '#fb7185', needsCut: true,  desc: '횟감용 연어' },
+      choco:   { id: 'choco',   name: '초코',   emoji: '🍫', color: '#78350f', needsCut: false, desc: '달콤한 초콜릿' },
+      cream:   { id: 'cream',   name: '크림',   emoji: '🥛', color: '#e2e8f0', needsCut: false, desc: '생크림' },
+    };
+
+    /*************************************************************************
+     * 3. RECIPES: 레시피 데이터 (기본 해금 + 수익으로 해금)
+     *************************************************************************/
+    const RECIPES = [
+      {
+        id: 'kimchi_fried_rice',
+        name: '김치볶음밥',
+        category: '한식',
+        price: 9000,
+        unlockCost: 0,
+        unlockedByDefault: true,
+        tool: 'pan',
+        ingredients: ['rice', 'kimchi_cut', 'egg'],
+        displayIngredients: ['밥', '썬 김치', '계란'],
+        emoji: '🍛',
+        timeLimit: 75,
+        stepHint: '김치를 도마에서 3번 썰고, 밥+썬 김치+계란을 프라이팬에 넣고 볶으세요.'
+      },
+      {
+        id: 'ramen',
+        name: '얼큰 라면',
+        category: '한식/일식',
+        price: 8000,
+        unlockCost: 0,
+        unlockedByDefault: true,
+        tool: 'pot',
+        ingredients: ['noodle', 'veggie_cut', 'egg'],
+        displayIngredients: ['면', '썬 채소', '계란'],
+        emoji: '🍜',
+        timeLimit: 70,
+        stepHint: '채소를 도마에서 썰고, 면+썬 채소+계란을 냄비에 넣고 끓이세요.'
+      },
+      {
+        id: 'cheese_burger',
+        name: '수제 치즈버거',
+        category: '양식',
+        price: 12000,
+        unlockCost: 15000,
+        unlockedByDefault: false,
+        tool: 'pan',
+        ingredients: ['bread', 'beef_cut', 'cheese'],
+        displayIngredients: ['빵', '썬 소고기', '치즈'],
+        emoji: '🍔',
+        timeLimit: 80,
+        stepHint: '소고기를 썰어 패티로 만든 뒤, 빵+썬 소고기+치즈를 프라이팬에 조리하세요.'
+      },
+      {
+        id: 'jjajang_noodle',
+        name: '유니짜장면',
+        category: '중식',
+        price: 13000,
+        unlockCost: 25000,
+        unlockedByDefault: false,
+        tool: 'pan',
+        ingredients: ['noodle', 'beef_cut', 'veggie_cut'],
+        displayIngredients: ['면', '썬 소고기', '썬 채소'],
+        emoji: '🥢',
+        timeLimit: 85,
+        stepHint: '소고기와 채소를 썰어 면과 함께 프라이팬에서 볶아 완성하세요.'
+      },
+      {
+        id: 'salmon_sushi',
+        name: '연어 초밥',
+        category: '일식',
+        price: 16000,
+        unlockCost: 40000,
+        unlockedByDefault: false,
+        tool: 'board', // 불 조리 없이 도마에서 썬 연어 + 밥 플레이팅
+        ingredients: ['rice', 'fish_cut'],
+        displayIngredients: ['밥', '썬 연어'],
+        emoji: '🍣',
+        timeLimit: 65,
+        stepHint: '연어를 도마에서 3번 썬 뒤, 밥과 함께 접시에 올려 바로 완성하세요.'
+      },
+      {
+        id: 'choco_crepe',
+        name: '초코 크레페',
+        category: '디저트',
+        price: 11000,
+        unlockCost: 30000,
+        unlockedByDefault: false,
+        tool: 'pan',
+        ingredients: ['bread', 'choco', 'cream'],
+        displayIngredients: ['빵', '초코', '크림'],
+        emoji: '🥞',
+        timeLimit: 65,
+        stepHint: '빵, 초코, 크림을 프라이팬에 올려 달콤하게 구워내세요.'
+      }
+    ];
+
+    /*************************************************************************
+     * 4. GAME STATE: 전역 게임 상태 관리
+     *************************************************************************/
+    const GAME_STATE = {
+      money: 0,
+      reputation: 100, // 0 ~ 100
+      servedCount: 0,
+      unlockedRecipes: [],
+      orders: [],
+      walkInCustomer: null,
+      particles: [],
+      floatingTexts: [],
+      lastTime: 0,
+      orderTimer: 2.0,
+      nextOrderId: 1,
+    };
+
+    /*************************************************************************
+     * 5. COOKING: 작업대(도마, 프라이팬, 냄비, 접시) 상태 및 상호작용 영역
+     *************************************************************************/
+    const COOKING = {
+      // 논리 좌표 (1280x720 기준)
+      zones: {
+        window:   { x: 220, y: 80,  w: 640, h: 210, label: '주문 창구' },
+        board:    { x: 140, y: 420, w: 230, h: 170, label: '도마 (칼질)' },
+        pan:      { x: 405, y: 405, w: 210, h: 175, label: '프라이팬 (굽기)' },
+        pot:      { x: 640, y: 405, w: 200, h: 175, label: '냄비 (끓이기)' },
+        plate:    { x: 865, y: 425, w: 170, h: 155, label: '완성 접시' },
+        knife:    { x: 155, y: 365, w: 120, h: 42,  label: '식칼' },
+        trash:    { x: 1055, y: 585, w: 105, h: 90, label: '버리기' },
+      },
+      boardItem: null,   // { id, name, emoji, cutCount, isCut }
+      panItems: [],      // string[] (ingredient ids)
+      panProgress: 0,    // 0 ~ BURN_TIME
+      panCooked: false,
+      panBurnt: false,
+      potItems: [],      // string[]
+      potProgress: 0,
+      potCooked: false,
+      potBurnt: false,
+      plateItems: [],    // string[]
+      plateDish: null,   // 완성된 레시피 객체 또는 'burnt'/'unknown'
+      knifeActive: false,
+      knifeSlashAnim: 0,
+    };
+
+    /*************************************************************************
+     * 6. INPUT & PLAYER: 마우스 입력 및 드래그 앤 드롭 상태
+     *************************************************************************/
+    const INPUT = {
+      x: 0,
+      y: 0,
+      isDown: false,
+      dragItem: null, // { type: 'ingredient'|'boardItem'|'panDish'|'potDish'|'plateDish', id, label, emoji, isCut }
+      hoverZone: null,
+    };
+
+    // 재료 보관함(하단 선반) 슬롯 좌표 계산
+    function getIngredientSlots() {
+      const keys = Object.keys(INGREDIENTS);
+      const startX = 40;
+      const y = 595;
+      const w = 84;
+      const h = 72;
+      const gap = 8;
+      return keys.map((key, idx) => ({
+        key,
+        x: startX + idx * (w + gap),
+        y,
+        w,
+        h,
+        data: INGREDIENTS[key]
+      }));
+    }
+
+    /*************************************************************************
+     * 7. SAVE: 로컬 스토리지 저장 및 불러오기
+     *************************************************************************/
+    const SAVE = {
+      save() {
+        try {
+          const payload = {
+            money: GAME_STATE.money,
+            reputation: GAME_STATE.reputation,
+            servedCount: GAME_STATE.servedCount,
+            unlockedRecipes: GAME_STATE.unlockedRecipes,
+          };
+          localStorage.setItem(CONFIG.SAVE_KEY, JSON.stringify(payload));
+        } catch (e) {
+          // 저장 불가 환경 무시
+        }
+      },
+      load() {
+        try {
+          const raw = localStorage.getItem(CONFIG.SAVE_KEY);
+          if (raw) {
+            const data = JSON.parse(raw);
+            GAME_STATE.money = Number(data.money) || 0;
+            GAME_STATE.reputation = Math.max(0, Math.min(100, Number(data.reputation) ?? 100));
+            GAME_STATE.servedCount = Number(data.servedCount) || 0;
+            GAME_STATE.unlockedRecipes = Array.isArray(data.unlockedRecipes) && data.unlockedRecipes.length
+              ? data.unlockedRecipes
+              : RECIPES.filter(r => r.unlockedByDefault).map(r => r.id);
+            return;
+          }
+        } catch (e) {}
+        GAME_STATE.unlockedRecipes = RECIPES.filter(r => r.unlockedByDefault).map(r => r.id);
+      },
+      reset() {
+        try { localStorage.removeItem(CONFIG.SAVE_KEY); } catch (e) {}
+        GAME_STATE.money = 0;
+        GAME_STATE.reputation = 100;
+        GAME_STATE.servedCount = 0;
+        GAME_STATE.unlockedRecipes = RECIPES.filter(r => r.unlockedByDefault).map(r => r.id);
+        GAME_STATE.orders = [];
+        GAME_STATE.walkInCustomer = null;
+        GAME_STATE.orderTimer = 1.0;
+        clearAllStations();
+        UI.showToast('게임이 초기화되었습니다!', 'info');
+        ORDERS.spawnOrder('walkin');
+        ORDERS.spawnOrder('delivery');
+        UI.updateHUD();
+        UI.renderOrders();
+      }
+    };
+
+    /*************************************************************************
+     * 8. MONEY: 수익 및 레시피 해금 시스템
+     *************************************************************************/
+    const MONEY = {
+      add(amount, x = 640, y = 260, label = '') {
+        GAME_STATE.money += amount;
+        SAVE.save();
+        UI.updateHUD();
+        spawnFloatingText(x, y, `${label ? label + ' ' : ''}+₩${amount.toLocaleString()}`, '#fde047');
+      },
+      unlockRecipe(recipeId) {
+        const recipe = RECIPES.find(r => r.id === recipeId);
+        if (!recipe) return;
+        if (GAME_STATE.unlockedRecipes.includes(recipeId)) return;
+        if (GAME_STATE.money < recipe.unlockCost) {
+          UI.showToast('금액이 부족합니다!', 'error');
+          return;
+        }
+        GAME_STATE.money -= recipe.unlockCost;
+        GAME_STATE.unlockedRecipes.push(recipeId);
+        SAVE.save();
+        UI.showToast(`🎉 [${recipe.name}] 레시피 해금 완료! 이제 주문이 들어옵니다.`, 'success');
+        UI.updateHUD();
+        UI.renderRecipeModal();
+      }
+    };
+
+    /*************************************************************************
+     * 9. CUSTOMERS & ORDERS: 방문 손님 및 배달 주문 시스템
+     *************************************************************************/
+    const CUSTOMER_NAMES = ['민준', '서연', '지훈', '하은', '도윤', '수빈', '현우', '지우', '예진', '태양'];
+    const CUSTOMER_AVATARS = ['🧑', '👩', '👨', '🧔', '👩‍🦱', '👨‍🦰', '🧑‍🎓', '👩‍💼'];
+
+    const ORDERS = {
+      spawnOrder(forceType = null) {
+        if (GAME_STATE.orders.length >= CONFIG.MAX_ORDERS) return;
+        const available = RECIPES.filter(r => GAME_STATE.unlockedRecipes.includes(r.id));
+        if (available.length === 0) return;
+
+        const recipe = available[Math.floor(Math.random() * available.length)];
+        const hasWalkin = GAME_STATE.orders.some(o => o.type === 'walkin');
+        const type = forceType || (!hasWalkin && Math.random() < 0.6 ? 'walkin' : 'delivery');
+
+        const order = {
+          id: GAME_STATE.nextOrderId++,
+          type, // 'walkin' | 'delivery'
+          customerName: CUSTOMER_NAMES[Math.floor(Math.random() * CUSTOMER_NAMES.length)],
+          avatar: CUSTOMER_AVATARS[Math.floor(Math.random() * CUSTOMER_AVATARS.length)],
+          recipe,
+          timeLeft: recipe.timeLimit,
+          maxTime: recipe.timeLimit,
+          mood: 1.0,
+        };
+        GAME_STATE.orders.push(order);
+
+        if (type === 'walkin' && !GAME_STATE.walkInCustomer) {
+          GAME_STATE.walkInCustomer = order;
+        }
+        UI.showToast(
+          type === 'walkin'
+            ? `🚶 ${order.customerName} 손님이 [${recipe.name}]을 주문했습니다!`
+            : `🛵 배달 주문: [${recipe.name}] 접수!`,
+          'info'
+        );
+        UI.renderOrders();
+      },
+
+      update(dt) {
+        GAME_STATE.orderTimer -= dt;
+        if (GAME_STATE.orderTimer <= 0) {
+          this.spawnOrder();
+          GAME_STATE.orderTimer = CONFIG.ORDER_SPAWN_INTERVAL;
+        }
+
+        let changed = false;
+        for (let i = GAME_STATE.orders.length - 1; i >= 0; i--) {
+          const o = GAME_STATE.orders[i];
+          o.timeLeft -= dt;
+          o.mood = Math.max(0, o.timeLeft / o.maxTime);
+          if (o.timeLeft <= 0) {
+            UI.showToast(`⏰ ${o.customerName}의 [${o.recipe.name}] 주문이 시간 초과되었습니다!`, 'error');
+            GAME_STATE.reputation = Math.max(0, GAME_STATE.reputation - 8);
+            if (GAME_STATE.walkInCustomer && GAME_STATE.walkInCustomer.id === o.id) {
+              GAME_STATE.walkInCustomer = null;
+            }
+            GAME_STATE.orders.splice(i, 1);
+            changed = true;
+          }
+        }
+
+        // 다음 방문 손님 창구에 세우기
+        if (!GAME_STATE.walkInCustomer) {
+          const nextWalkin = GAME_STATE.orders.find(o => o.type === 'walkin');
+          if (nextWalkin) GAME_STATE.walkInCustomer = nextWalkin;
+        }
+
+        if (changed) {
+          SAVE.save();
+          UI.updateHUD();
+          UI.renderOrders();
+        }
+      },
+
+      serve(targetType) {
+        if (!COOKING.plateDish) {
+          UI.showToast('완성 접시에 요리를 먼저 담아주세요!', 'error');
+          return;
+        }
+
+        // 해당 타입의 주문 중 일치하는 레시피 우선 찾기
+        const matchingOrders = GAME_STATE.orders.filter(o => o.type === targetType);
+        if (matchingOrders.length === 0) {
+          UI.showToast(targetType === 'walkin' ? '대기 중인 방문 손님이 없습니다.' : '대기 중인 배달 주문이 없습니다.', 'error');
+          return;
+        }
+
+        const dishId = COOKING.plateDish === 'burnt' || COOKING.plateDish === 'unknown'
+          ? COOKING.plateDish
+          : COOKING.plateDish.id;
+
+        const exactMatchIdx = GAME_STATE.orders.findIndex(o => o.type === targetType && o.recipe.id === dishId);
+
+        if (exactMatchIdx !== -1) {
+          const order = GAME_STATE.orders[exactMatchIdx];
+          const speedBonus = order.mood > 0.65 ? 1.25 : order.mood > 0.35 ? 1.0 : 0.8;
+          const totalPay = Math.round(order.recipe.price * speedBonus);
+
+          GAME_STATE.orders.splice(exactMatchIdx, 1);
+          if (GAME_STATE.walkInCustomer && GAME_STATE.walkInCustomer.id === order.id) {
+            GAME_STATE.walkInCustomer = null;
+          }
+          GAME_STATE.servedCount += 1;
+          GAME_STATE.reputation = Math.min(100, GAME_STATE.reputation + (speedBonus >= 1.2 ? 3 : 1));
+          MONEY.add(totalPay, 600, 210, speedBonus >= 1.2 ? '완벽! 팁 포함' : '판매 완료');
+          UI.showToast(`✅ ${order.customerName}에게 [${order.recipe.name}] 전달 완료!`, 'success');
+          spawnBurst(600, 230, '#fde047', 18);
+        } else {
+          // 오주문 또는 탄 음식
+          const wrongOrder = matchingOrders[0];
+          const msg = dishId === 'burnt'
+            ? '탄 음식을 전달했습니다! 평판이 크게 하락했습니다.'
+            : `주문이 잘못되었습니다! (${wrongOrder.recipe.name} 주문)`;
+          UI.showToast(`❌ ${msg}`, 'error');
+          GAME_STATE.reputation = Math.max(0, GAME_STATE.reputation - (dishId === 'burnt' ? 12 : 6));
+          spawnFloatingText(600, 240, '만족도 하락!', '#fb7185');
+        }
+
+        // 접시 비우기
+        COOKING.plateItems = [];
+        COOKING.plateDish = null;
+        SAVE.save();
+        UI.updateHUD();
+        UI.renderOrders();
+      }
+    };
+
+    /*************************************************************************
+     * 10. 요리 판정 및 보조 함수
+     *************************************************************************/
+    function checkRecipeMatch(items, tool) {
+      const sorted = [...items].sort().join('|');
+      for (const r of RECIPES) {
+        if (r.tool !== tool) continue;
+        const target = [...r.ingredients].sort().join('|');
+        if (sorted === target) return r;
+      }
+      return null;
+    }
+
+    function clearAllStations() {
+      COOKING.boardItem = null;
+      COOKING.panItems = [];
+      COOKING.panProgress = 0;
+      COOKING.panCooked = false;
+      COOKING.panBurnt = false;
+      COOKING.potItems = [];
+      COOKING.potProgress = 0;
+      COOKING.potCooked = false;
+      COOKING.potBurnt = false;
+      COOKING.plateItems = [];
+      COOKING.plateDish = null;
+      COOKING.knifeActive = false;
+    }
+
+    function spawnFloatingText(x, y, text, color = '#fff') {
+      GAME_STATE.floatingTexts.push({ x, y, text, color, life: 1.5, maxLife: 1.5 });
+    }
+
+    function spawnBurst(x, y, color, count = 10) {
+      for (let i = 0; i < count; i++) {
+        const angle = (Math.PI * 2 * i) / count + Math.random() * 0.4;
+        const speed = 40 + Math.random() * 110;
+        GAME_STATE.particles.push({
+          x, y,
+          vx: Math.cos(angle) * speed,
+          vy: Math.sin(angle) * speed - 30,
+          size: 3 + Math.random() * 4,
+          color,
+          life: 0.7 + Math.random() * 0.4,
+          maxLife: 1.1,
+        });
+      }
+    }
+
+    function spawnSteam(x, y, color = 'rgba(255,255,255,0.55)') {
+      if (Math.random() > 0.3) return;
+      GAME_STATE.particles.push({
+        x: x + (Math.random() - 0.5) * 90,
+        y: y + (Math.random() - 0.5) * 20,
+        vx: (Math.random() - 0.5) * 18,
+        vy: -35 - Math.random() * 35,
+        size: 8 + Math.random() * 10,
+        color,
+        life: 0.9,
+        maxLife: 0.9,
+        isSteam: true
+      });
+    }
+
+    /*************************************************************************
+     * 11. UI: HTML 오버레이 업데이트
+     *************************************************************************/
+    const UI = {
+      updateHUD() {
+        document.getElementById('ui-money').textContent = `₩${GAME_STATE.money.toLocaleString()}`;
+        document.getElementById('ui-rep').textContent = `★ ${Math.round(GAME_STATE.reputation)}%`;
+        document.getElementById('ui-served').textContent = `${GAME_STATE.servedCount}건`;
+
+        let status = '대기 중';
+        if (COOKING.plateDish && COOKING.plateDish !== 'burnt' && COOKING.plateDish !== 'unknown') {
+          status = `🍽️ ${COOKING.plateDish.name} 완성! 손님에게 전달하세요`;
+        } else if (COOKING.panBurnt || COOKING.potBurnt) {
+          status = '🔥 음식이 탔습니다! 버리기 영역으로 드래그하세요';
+        } else if (COOKING.panCooked) {
+          status = '🍳 프라이팬 조리 완료! 접시로 드래그하세요';
+        } else if (COOKING.potCooked) {
+          status = '🍲 냄비 조리 완료! 접시로 드래그하세요';
+        } else if (COOKING.boardItem && !COOKING.boardItem.isCut) {
+          status = `🔪 도마의 ${COOKING.boardItem.name}을 클릭해 칼질하세요 (${COOKING.boardItem.cutCount}/${CONFIG.CUT_REQUIRED})`;
+        } else if (COOKING.knifeActive) {
+          status = '🔪 칼 모드 활성 (도마의 재료를 클릭)';
+        }
+        document.getElementById('ui-cooking-status').textContent = status;
+      },
+
+      renderOrders() {
+        const list = document.getElementById('ui-orders-list');
+        const countEl = document.getElementById('ui-order-count');
+        countEl.textContent = `${GAME_STATE.orders.length}건`;
+
+        if (GAME_STATE.orders.length === 0) {
+          list.innerHTML = `<div class="text-xs text-slate-400 text-center py-6">곧 새로운 주문이 도착합니다...</div>`;
+          return;
+        }
+
+        list.innerHTML = GAME_STATE.orders.map(o => {
+          const pct = Math.max(0, Math.min(100, (o.timeLeft / o.maxTime) * 100));
+          const barColor = pct > 55 ? 'bg-emerald-400' : pct > 25 ? 'bg-amber-400' : 'bg-rose-500';
+          const badge = o.type === 'walkin'
+            ? `<span class="text-[8px] bg-emerald-500/20 text-emerald-300 px-1 py-0.5 rounded font-bold">방문</span>`
+            : `<span class="text-[8px] bg-sky-500/20 text-sky-300 px-1 py-0.5 rounded font-bold">배달</span>`;
+          return `
+            <div class="bg-slate-800/80 border border-white/10 rounded-lg p-1.5">
+              <div class="flex items-center justify-between gap-1 mb-0.5">
+                <div class="flex items-center gap-1 min-w-0">
+                  <span class="text-sm">${o.recipe.emoji}</span>
+                  <span class="text-[11px] font-bold text-white truncate">${o.recipe.name}</span>
+                </div>
+                ${badge}
+              </div>
+              <div class="text-[9px] text-slate-300 mb-0.5 truncate" title="${o.recipe.displayIngredients.join(' + ')}">
+                ${o.recipe.displayIngredients.join(' + ')}
+              </div>
+              <div class="flex items-center justify-between text-[9px] text-slate-400 mb-1">
+                <span>${o.avatar} ${o.customerName}</span>
+                <span class="font-bold text-amber-300">₩${o.recipe.price.toLocaleString()}</span>
+              </div>
+              <div class="w-full h-1 bg-slate-900 rounded-full overflow-hidden">
+                <div class="${barColor} h-full transition-all" style="width:${pct}%"></div>
+              </div>
+            </div>
+          `;
+        }).join('');
+      },
+
+      renderRecipeModal() {
+        const container = document.getElementById('recipe-list-container');
+        container.innerHTML = RECIPES.map(r => {
+          const unlocked = GAME_STATE.unlockedRecipes.includes(r.id);
+          const toolName = r.tool === 'pan' ? '프라이팬' : r.tool === 'pot' ? '냄비' : '도마+접시';
+          return `
+            <div class="rounded-xl p-3.5 border ${unlocked ? 'bg-slate-800/90 border-emerald-400/40' : 'bg-slate-900/70 border-white/10'} flex flex-col justify-between gap-2">
+              <div>
+                <div class="flex items-center justify-between mb-1">
+                  <div class="flex items-center gap-2">
+                    <span class="text-2xl">${r.emoji}</span>
+                    <div>
+                      <div class="text-sm font-black text-white">${r.name}</div>
+                      <div class="text-[10px] text-amber-300 font-bold">${r.category} · 도구: ${toolName}</div>
+                    </div>
+                  </div>
+                  <div class="text-xs font-black text-emerald-300">₩${r.price.toLocaleString()}</div>
+                </div>
+                <div class="text-xs text-slate-300 mt-1">
+                  <span class="text-slate-400">필요 재료:</span> ${r.displayIngredients.join(', ')}
+                </div>
+                <div class="text-[11px] text-slate-400 mt-1 leading-snug">${r.stepHint}</div>
+              </div>
+              <div class="pt-2 border-t border-white/10 flex justify-end">
+                ${unlocked
+                  ? `<span class="text-xs font-bold text-emerald-400">✓ 해금 완료</span>`
+                  : `<button onclick="MONEY.unlockRecipe('${r.id}')" class="btn-game bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-xs px-3 py-1.5 rounded-lg">
+                      🔓 ₩${r.unlockCost.toLocaleString()} 해금
+                    </button>`
+                }
+              </div>
+            </div>
+          `;
+        }).join('');
+      },
+
+      showToast(message, type = 'info') {
+        const box = document.getElementById('toast-container');
+        const el = document.createElement('div');
+        const color = type === 'success' ? 'bg-emerald-600/90 border-emerald-300/50'
+                    : type === 'error' ? 'bg-rose-600/90 border-rose-300/50'
+                    : 'bg-slate-800/90 border-amber-300/40';
+        el.className = `toast-msg ${color} border text-white text-xs font-bold px-4 py-2 rounded-full shadow-xl`;
+        el.textContent = message;
+        box.appendChild(el);
+        setTimeout(() => el.remove(), 2250);
+      }
+    };
+
+    /*************************************************************************
+     * 12. CANVAS 초기화 및 좌표 변환 (반응형)
+     *************************************************************************/
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    let renderScale = 1;
+    let offsetX = 0;
+    let offsetY = 0;
+
+    function resizeCanvas() {
+      const rect = canvas.parentElement.getBoundingClientRect();
+      const dpr = window.devicePixelRatio || 1;
+      canvas.width = rect.width * dpr;
+      canvas.height = rect.height * dpr;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+      const scaleX = rect.width / CONFIG.LOGICAL_WIDTH;
+      const scaleY = rect.height / CONFIG.LOGICAL_HEIGHT;
+      renderScale = Math.min(scaleX, scaleY);
+      offsetX = (rect.width - CONFIG.LOGICAL_WIDTH * renderScale) / 2;
+      offsetY = (rect.height - CONFIG.LOGICAL_HEIGHT * renderScale) / 2;
+    }
+
+    function screenToLogical(clientX, clientY) {
+      const rect = canvas.getBoundingClientRect();
+      return {
+        x: (clientX - rect.left - offsetX) / renderScale,
+        y: (clientY - rect.top - offsetY) / renderScale
+      };
+    }
+
+    function hitTest(x, y, z) {
+      return x >= z.x && x <= z.x + z.w && y >= z.y && y <= z.y + z.h;
+    }
+
+    /*************************************************************************
+     * 13. 마우스 / 터치 입력 이벤트 처리
+     *************************************************************************/
+    function handlePointerDown(clientX, clientY) {
+      const pt = screenToLogical(clientX, clientY);
+      INPUT.x = pt.x;
+      INPUT.y = pt.y;
+      INPUT.isDown = true;
+
+      // 1) 식칼 클릭 (토글)
+      if (hitTest(pt.x, pt.y, COOKING.zones.knife)) {
+        COOKING.knifeActive = !COOKING.knifeActive;
+        canvas.classList.toggle('knife-mode', COOKING.knifeActive);
+        UI.updateHUD();
+        return;
+      }
+
+      // 2) 도마 위 칼질 (칼 모드거나 도마의 미손질 재료 클릭 시)
+      if (hitTest(pt.x, pt.y, COOKING.zones.board) && COOKING.boardItem) {
+        if (!COOKING.boardItem.isCut) {
+          COOKING.boardItem.cutCount += 1;
+          COOKING.knifeSlashAnim = 1.0;
+          spawnBurst(COOKING.zones.board.x + 115, COOKING.zones.board.y + 85, '#f8fafc', 7);
+          if (COOKING.boardItem.cutCount >= CONFIG.CUT_REQUIRED) {
+            COOKING.boardItem.isCut = true;
+            COOKING.boardItem.id = COOKING.boardItem.id + '_cut';
+            COOKING.boardItem.name = '썬 ' + COOKING.boardItem.name;
+            UI.showToast(`🔪 ${COOKING.boardItem.name} 손질 완료! 이제 조리 도구로 드래그하세요.`, 'success');
+          }
+          UI.updateHUD();
+          return;
+        } else {
+          // 썬 재료 드래그 시작
+          INPUT.dragItem = {
+            type: 'boardItem',
+            id: COOKING.boardItem.id,
+            name: COOKING.boardItem.name,
+            emoji: COOKING.boardItem.emoji,
+            isCut: true
+          };
+          canvas.classList.add('dragging');
+          return;
+        }
+      }
+
+      // 3) 프라이팬 조리 완료 음식 드래그
+      if (hitTest(pt.x, pt.y, COOKING.zones.pan) && (COOKING.panCooked || COOKING.panBurnt)) {
+        INPUT.dragItem = {
+          type: 'panDish',
+          id: COOKING.panBurnt ? 'burnt' : 'pan_result',
+          name: COOKING.panBurnt ? '탄 요리' : '팬 요리',
+          emoji: COOKING.panBurnt ? '⬛' : '🍳',
+        };
+        canvas.classList.add('dragging');
+        return;
+      }
+
+      // 4) 냄비 조리 완료 음식 드래그
+      if (hitTest(pt.x, pt.y, COOKING.zones.pot) && (COOKING.potCooked || COOKING.potBurnt)) {
+        INPUT.dragItem = {
+          type: 'potDish',
+          id: COOKING.potBurnt ? 'burnt' : 'pot_result',
+          name: COOKING.potBurnt ? '탄 요리' : '냄비 요리',
+          emoji: COOKING.potBurnt ? '⬛' : '🍲',
+        };
+        canvas.classList.add('dragging');
+        return;
+      }
+
+      // 5) 재료 보관함 드래그 시작
+      for (const slot of getIngredientSlots()) {
+        if (hitTest(pt.x, pt.y, slot)) {
+          INPUT.dragItem = {
+            type: 'ingredient',
+            id: slot.data.id,
+            name: slot.data.name,
+            emoji: slot.data.emoji,
+            needsCut: slot.data.needsCut
+          };
+          COOKING.knifeActive = false;
+          canvas.classList.remove('knife-mode');
+          canvas.classList.add('dragging');
+          return;
+        }
+      }
+    }
+
+    function handlePointerMove(clientX, clientY) {
+      const pt = screenToLogical(clientX, clientY);
+      INPUT.x = pt.x;
+      INPUT.y = pt.y;
+    }
+
+    function handlePointerUp() {
+      INPUT.isDown = false;
+      canvas.classList.remove('dragging');
+      if (!INPUT.dragItem) return;
+
+      const item = INPUT.dragItem;
+      const x = INPUT.x;
+      const y = INPUT.y;
+      INPUT.dragItem = null;
+
+      // 버리기 영역
+      if (hitTest(x, y, COOKING.zones.trash)) {
+        if (item.type === 'boardItem') COOKING.boardItem = null;
+        if (item.type === 'panDish') {
+          COOKING.panItems = []; COOKING.panProgress = 0; COOKING.panCooked = false; COOKING.panBurnt = false;
+        }
+        if (item.type === 'potDish') {
+          COOKING.potItems = []; COOKING.potProgress = 0; COOKING.potCooked = false; COOKING.potBurnt = false;
+        }
+        UI.showToast('재료를 버렸습니다.', 'info');
+        UI.updateHUD();
+        return;
+      }
+
+      // 도마에 올려놓기
+      if (hitTest(x, y, COOKING.zones.board) && item.type === 'ingredient') {
+        if (item.needsCut) {
+          COOKING.boardItem = {
+            id: item.id,
+            name: item.name,
+            emoji: item.emoji,
+            cutCount: 0,
+            isCut: false
+          };
+          UI.showToast(`${item.name}을 도마에 올렸습니다. 3번 클릭해서 썰어주세요!`, 'info');
+        } else {
+          UI.showToast(`${item.name}은(는) 썰지 않고 바로 사용할 수 있습니다.`, 'info');
+        }
+        UI.updateHUD();
+        return;
+      }
+
+      // 프라이팬에 넣기
+      if (hitTest(x, y, COOKING.zones.pan) && (item.type === 'ingredient' || item.type === 'boardItem')) {
+        if (COOKING.panBurnt) {
+          UI.showToast('프라이팬이 탔습니다! 먼저 비워주세요.', 'error');
+          return;
+        }
+        COOKING.panItems.push(item.id);
+        COOKING.panProgress = 0;
+        COOKING.panCooked = false;
+        if (item.type === 'boardItem') COOKING.boardItem = null;
+        spawnBurst(COOKING.zones.pan.x + 105, COOKING.zones.pan.y + 85, '#fbbf24', 8);
+        UI.updateHUD();
+        return;
+      }
+
+      // 냄비에 넣기
+      if (hitTest(x, y, COOKING.zones.pot) && (item.type === 'ingredient' || item.type === 'boardItem')) {
+        if (COOKING.potBurnt) {
+          UI.showToast('냄비가 탔습니다! 먼저 비워주세요.', 'error');
+          return;
+        }
+        COOKING.potItems.push(item.id);
+        COOKING.potProgress = 0;
+        COOKING.potCooked = false;
+        if (item.type === 'boardItem') COOKING.boardItem = null;
+        spawnBurst(COOKING.zones.pot.x + 100, COOKING.zones.pot.y + 85, '#38bdf8', 8);
+        UI.updateHUD();
+        return;
+      }
+
+      // 접시에 올리기 (플레이팅)
+      if (hitTest(x, y, COOKING.zones.plate)) {
+        if (item.type === 'panDish') {
+          if (COOKING.panBurnt) {
+            COOKING.plateDish = 'burnt';
+          } else {
+            COOKING.plateDish = checkRecipeMatch(COOKING.panItems, 'pan') || 'unknown';
+          }
+          COOKING.panItems = []; COOKING.panProgress = 0; COOKING.panCooked = false; COOKING.panBurnt = false;
+          spawnBurst(COOKING.zones.plate.x + 90, COOKING.zones.plate.y + 75, '#4ade80', 10);
+          UI.updateHUD();
+          return;
+        }
+        if (item.type === 'potDish') {
+          if (COOKING.potBurnt) {
+            COOKING.plateDish = 'burnt';
+          } else {
+            COOKING.plateDish = checkRecipeMatch(COOKING.potItems, 'pot') || 'unknown';
+          }
+          COOKING.potItems = []; COOKING.potProgress = 0; COOKING.potCooked = false; COOKING.potBurnt = false;
+          spawnBurst(COOKING.zones.plate.x + 90, COOKING.zones.plate.y + 75, '#4ade80', 10);
+          UI.updateHUD();
+          return;
+        }
+        if (item.type === 'ingredient' || item.type === 'boardItem') {
+          // 불 조리 없는 요리 (예: 연어 초밥)
+          COOKING.plateItems.push(item.id);
+          if (item.type === 'boardItem') COOKING.boardItem = null;
+          const match = checkRecipeMatch(COOKING.plateItems, 'board');
+          if (match) {
+            COOKING.plateDish = match;
+            COOKING.plateItems = [];
+            UI.showToast(`✨ [${match.name}] 플레이팅 완성!`, 'success');
+          }
+          UI.updateHUD();
+          return;
+        }
+      }
+    }
+
+    canvas.addEventListener('mousedown', e => handlePointerDown(e.clientX, e.clientY));
+    window.addEventListener('mousemove', e => handlePointerMove(e.clientX, e.clientY));
+    window.addEventListener('mouseup', () => handlePointerUp());
+
+    /*************************************************************************
+     * 14. 게임 업데이트 루프
+     *************************************************************************/
+    function update(dt) {
+      ORDERS.update(dt);
+
+      // 칼질 애니메이션 감쇠
+      if (COOKING.knifeSlashAnim > 0) {
+        COOKING.knifeSlashAnim = Math.max(0, COOKING.knifeSlashAnim - dt * 5);
+      }
+
+      // 프라이팬 조리 진행
+      if (COOKING.panItems.length > 0 && !COOKING.panBurnt) {
+        COOKING.panProgress += dt;
+        spawnSteam(COOKING.zones.pan.x + 105, COOKING.zones.pan.y + 55, 'rgba(255,245,210,0.5)');
+        if (!COOKING.panCooked && COOKING.panProgress >= CONFIG.COOK_TIME_FRY) {
+          COOKING.panCooked = true;
+          UI.updateHUD();
+          UI.showToast('🍳 프라이팬 조리가 끝났습니다! 타기 전에 접시로 옮기세요.', 'success');
+        }
+        if (COOKING.panProgress >= CONFIG.BURN_TIME) {
+          COOKING.panBurnt = true;
+          COOKING.panCooked = false;
+          UI.updateHUD();
+          UI.showToast('🔥 으악! 프라이팬 요리가 탔습니다!', 'error');
+        }
+      }
+
+      // 냄비 조리 진행
+      if (COOKING.potItems.length > 0 && !COOKING.potBurnt) {
+        COOKING.potProgress += dt;
+        spawnSteam(COOKING.zones.pot.x + 100, COOKING.zones.pot.y + 45, 'rgba(220,245,255,0.55)');
+        if (!COOKING.potCooked && COOKING.potProgress >= CONFIG.COOK_TIME_BOIL) {
+          COOKING.potCooked = true;
+          UI.updateHUD();
+          UI.showToast('🍲 냄비 요리가 다 끓었습니다! 접시로 옮기세요.', 'success');
+        }
+        if (COOKING.potProgress >= CONFIG.BURN_TIME) {
+          COOKING.potBurnt = true;
+          COOKING.potCooked = false;
+          UI.updateHUD();
+          UI.showToast('🔥 으악! 냄비 요리가 졸아 탔습니다!', 'error');
+        }
+      }
+
+      // 파티클 업데이트
+      for (let i = GAME_STATE.particles.length - 1; i >= 0; i--) {
+        const p = GAME_STATE.particles[i];
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+        if (!p.isSteam) p.vy += 180 * dt;
+        p.life -= dt;
+        if (p.life <= 0) GAME_STATE.particles.splice(i, 1);
+      }
+
+      // 플로팅 텍스트 업데이트
+      for (let i = GAME_STATE.floatingTexts.length - 1; i >= 0; i--) {
+        const t = GAME_STATE.floatingTexts[i];
+        t.y -= 35 * dt;
+        t.life -= dt;
+        if (t.life <= 0) GAME_STATE.floatingTexts.splice(i, 1);
+      }
+    }
+
+    /*************************************************************************
+     * 15. 렌더링 (1인칭 현실적 푸드트럭 주방)
+     *************************************************************************/
+    function drawRoundRect(x, y, w, h, r) {
+      ctx.beginPath();
+      ctx.roundRect(x, y, w, h, r);
+    }
+
+    function render() {
+      const rect = canvas.parentElement.getBoundingClientRect();
+      ctx.clearRect(0, 0, rect.width, rect.height);
+
+      ctx.save();
+      ctx.translate(offsetX, offsetY);
+      ctx.scale(renderScale, renderScale);
+
+      // 1) 푸드트럭 내부 벽면 (따뜻한 타일 & 스테인리스 느낌)
+      const bgGrad = ctx.createLinearGradient(0, 0, 0, 380);
+      bgGrad.addColorStop(0, '#1e293b');
+      bgGrad.addColorStop(1, '#334155');
+      ctx.fillStyle = bgGrad;
+      ctx.fillRect(0, 0, CONFIG.LOGICAL_WIDTH, CONFIG.LOGICAL_HEIGHT);
+
+      // 2) 주문 창구 (외부 거리 야경/낮 배경 + 손님)
+      const win = COOKING.zones.window;
+      const skyGrad = ctx.createLinearGradient(win.x, win.y, win.x, win.y + win.h);
+      skyGrad.addColorStop(0, '#38bdf8');
+      skyGrad.addColorStop(0.65, '#bae6fd');
+      skyGrad.addColorStop(1, '#64748b');
+      ctx.fillStyle = skyGrad;
+      drawRoundRect(win.x, win.y, win.w, win.h, 16);
+      ctx.fill();
+      ctx.strokeStyle = '#0f172a';
+      ctx.lineWidth = 10;
+      ctx.stroke();
+
+      // 외부 나무/건물 실루엣
+      ctx.fillStyle = 'rgba(30, 41, 59, 0.25)';
+      ctx.fillRect(win.x + 20, win.y + 110, 60, 100);
+      ctx.fillRect(win.x + 110, win.y + 90, 90, 120);
+      ctx.fillRect(win.x + 480, win.y + 100, 130, 110);
+
+      // 방문 손님 그리기
+      if (GAME_STATE.walkInCustomer) {
+        const c = GAME_STATE.walkInCustomer;
+        const cx = win.x + win.w / 2 - 40;
+        const cy = win.y + win.h - 25;
+        ctx.font = '88px serif';
+        ctx.textAlign = 'center';
+        ctx.fillText(c.avatar, cx, cy);
+
+        // 말풍선 주문 표시
+        ctx.fillStyle = 'rgba(255,255,255,0.95)';
+        drawRoundRect(cx + 55, cy - 115, 195, 76, 16);
+        ctx.fill();
+        ctx.strokeStyle = '#cbd5e1';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+
+        ctx.fillStyle = '#0f172a';
+        ctx.font = 'bold 14px "Noto Sans KR"';
+        ctx.textAlign = 'left';
+        ctx.fillText(`${c.customerName} 손님`, cx + 70, cy - 90);
+        ctx.font = 'bold 18px "Noto Sans KR"';
+        ctx.fillText(`${c.recipe.emoji} ${c.recipe.name}`, cx + 70, cy - 63);
+      } else {
+        ctx.fillStyle = 'rgba(15,23,42,0.45)';
+        ctx.font = 'bold 18px "Noto Sans KR"';
+        ctx.textAlign = 'center';
+        ctx.fillText('방문 손님을 기다리는 중...', win.x + win.w / 2, win.y + win.h / 2 + 10);
+      }
+
+      // 3) 스테인리스 조리대 (하단 340px ~ 720px)
+      const counterGrad = ctx.createLinearGradient(0, 340, 0, 720);
+      counterGrad.addColorStop(0, '#94a3b8');
+      counterGrad.addColorStop(0.12, '#cbd5e1');
+      counterGrad.addColorStop(0.55, '#64748b');
+      counterGrad.addColorStop(1, '#334155');
+      ctx.fillStyle = counterGrad;
+      ctx.fillRect(0, 340, CONFIG.LOGICAL_WIDTH, 380);
+
+      // 조리대 상단 엣지 하이라이트
+      ctx.fillStyle = '#e2e8f0';
+      ctx.fillRect(0, 340, CONFIG.LOGICAL_WIDTH, 8);
+
+      // 4) 도마 & 식칼
+      const board = COOKING.zones.board;
+      ctx.fillStyle = '#b45309';
+      drawRoundRect(board.x, board.y, board.w, board.h, 14);
+      ctx.fill();
+      ctx.fillStyle = '#d97706';
+      drawRoundRect(board.x + 8, board.y + 8, board.w - 16, board.h - 16, 10);
+      ctx.fill();
+
+      ctx.fillStyle = 'rgba(255,255,255,0.75)';
+      ctx.font = 'bold 13px "Noto Sans KR"';
+      ctx.textAlign = 'center';
+      ctx.fillText('도마 (재료 올려 3번 클릭)', board.x + board.w / 2, board.y + board.h - 12);
+
+      // 도마 위 재료
+      if (COOKING.boardItem) {
+        const bi = COOKING.boardItem;
+        ctx.font = '68px serif';
+        ctx.fillText(bi.emoji, board.x + board.w / 2, board.y + 100);
+        ctx.fillStyle = bi.isCut ? '#22c55e' : '#fef08a';
+        ctx.font = 'bold 14px "Noto Sans KR"';
+        ctx.fillText(
+          bi.isCut ? `✅ ${bi.name} (드래그 가능)` : `🔪 ${bi.cutCount}/${CONFIG.CUT_REQUIRED} 클릭`,
+          board.x + board.w / 2, board.y + 132
+        );
+      }
+
+      // 식칼 버튼
+      const knife = COOKING.zones.knife;
+      ctx.fillStyle = COOKING.knifeActive ? '#ef4444' : '#1e293b';
+      drawRoundRect(knife.x, knife.y, knife.w, knife.h, 10);
+      ctx.fill();
+      ctx.strokeStyle = COOKING.knifeActive ? '#fca5a5' : '#94a3b8';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.fillStyle = '#ffffff';
+      ctx.font = 'bold 14px "Noto Sans KR"';
+      ctx.fillText(COOKING.knifeActive ? '🔪 칼 사용 중' : '🔪 식칼 들기', knife.x + knife.w / 2, knife.y + 26);
+
+      // 5) 가스레인지 & 프라이팬
+      const pan = COOKING.zones.pan;
+      ctx.fillStyle = '#0f172a';
+      drawRoundRect(pan.x - 10, pan.y - 10, pan.w + 20, pan.h + 20, 14);
+      ctx.fill();
+
+      // 팬 본체
+      ctx.fillStyle = COOKING.panBurnt ? '#1c1917' : '#334155';
+      ctx.beginPath();
+      ctx.arc(pan.x + pan.w / 2, pan.y + 82, 74, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = COOKING.panCooked ? '#22c55e' : '#475569';
+      ctx.lineWidth = 6;
+      ctx.stroke();
+
+      // 팬 내용물 표시
+      if (COOKING.panItems.length > 0) {
+        const label = COOKING.panItems.map(id => {
+          const base = id.replace('_cut', '');
+          return INGREDIENTS[base]?.emoji || '•';
+        }).join(' ');
+        ctx.font = '32px serif';
+        ctx.fillText(label, pan.x + pan.w / 2, pan.y + 92);
+
+        // 조리 게이지 바
+        const pct = Math.min(1, COOKING.panProgress / CONFIG.COOK_TIME_FRY);
+        ctx.fillStyle = '#1e293b';
+        drawRoundRect(pan.x + 25, pan.y + 148, pan.w - 50, 14, 7);
+        ctx.fill();
+        ctx.fillStyle = COOKING.panBurnt ? '#ef4444' : COOKING.panCooked ? '#22c55e' : '#f59e0b';
+        drawRoundRect(pan.x + 25, pan.y + 148, (pan.w - 50) * pct, 14, 7);
+        ctx.fill();
+      } else {
+        ctx.fillStyle = '#94a3b8';
+        ctx.font = 'bold 13px "Noto Sans KR"';
+        ctx.fillText('프라이팬 (굽기/볶기)', pan.x + pan.w / 2, pan.y + 88);
+      }
+
+      // 6) 냄비 (끓이기)
+      const pot = COOKING.zones.pot;
+      ctx.fillStyle = '#0f172a';
+      drawRoundRect(pot.x - 10, pot.y - 10, pot.w + 20, pot.h + 20, 14);
+      ctx.fill();
+
+      ctx.fillStyle = COOKING.potBurnt ? '#1c1917' : '#475569';
+      ctx.beginPath();
+      ctx.arc(pot.x + pot.w / 2, pot.y + 82, 70, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = COOKING.potCooked ? '#38bdf8' : '#cbd5e1';
+      ctx.lineWidth = 5;
+      ctx.stroke();
+
+      if (COOKING.potItems.length > 0) {
+        const label = COOKING.potItems.map(id => {
+          const base = id.replace('_cut', '');
+          return INGREDIENTS[base]?.emoji || '•';
+        }).join(' ');
+        ctx.font = '32px serif';
+        ctx.fillText(label, pot.x + pot.w / 2, pot.y + 92);
+
+        const pct = Math.min(1, COOKING.potProgress / CONFIG.COOK_TIME_BOIL);
+        ctx.fillStyle = '#1e293b';
+        drawRoundRect(pot.x + 22, pot.y + 148, pot.w - 44, 14, 7);
+        ctx.fill();
+        ctx.fillStyle = COOKING.potBurnt ? '#ef4444' : COOKING.potCooked ? '#38bdf8' : '#f59e0b';
+        drawRoundRect(pot.x + 22, pot.y + 148, (pot.w - 44) * pct, 14, 7);
+        ctx.fill();
+      } else {
+        ctx.fillStyle = '#94a3b8';
+        ctx.font = 'bold 13px "Noto Sans KR"';
+        ctx.fillText('냄비 (끓이기)', pot.x + pot.w / 2, pot.y + 88);
+      }
+
+      // 7) 완성 접시
+      const plate = COOKING.zones.plate;
+      ctx.fillStyle = '#f8fafc';
+      ctx.beginPath();
+      ctx.arc(plate.x + plate.w / 2, plate.y + 78, 68, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#cbd5e1';
+      ctx.lineWidth = 6;
+      ctx.stroke();
+
+      if (COOKING.plateDish) {
+        if (COOKING.plateDish === 'burnt') {
+          ctx.font = '56px serif';
+          ctx.fillText('⬛', plate.x + plate.w / 2, plate.y + 92);
+          ctx.fillStyle = '#ef4444';
+          ctx.font = 'bold 13px "Noto Sans KR"';
+          ctx.fillText('탄 음식', plate.x + plate.w / 2, plate.y + 128);
+        } else if (COOKING.plateDish === 'unknown') {
+          ctx.font = '56px serif';
+          ctx.fillText('❓', plate.x + plate.w / 2, plate.y + 92);
+          ctx.fillStyle = '#f59e0b';
+          ctx.font = 'bold 13px "Noto Sans KR"';
+          ctx.fillText('알 수 없는 조합', plate.x + plate.w / 2, plate.y + 128);
+        } else {
+          ctx.font = '60px serif';
+          ctx.fillText(COOKING.plateDish.emoji, plate.x + plate.w / 2, plate.y + 94);
+          ctx.fillStyle = '#15803d';
+          ctx.font = 'bold 14px "Noto Sans KR"';
+          ctx.fillText(COOKING.plateDish.name, plate.x + plate.w / 2, plate.y + 128);
+        }
+      } else if (COOKING.plateItems.length > 0) {
+        const label = COOKING.plateItems.map(id => INGREDIENTS[id.replace('_cut', '')]?.emoji || '•').join(' ');
+        ctx.font = '32px serif';
+        ctx.fillText(label, plate.x + plate.w / 2, plate.y + 88);
+      } else {
+        ctx.fillStyle = '#64748b';
+        ctx.font = 'bold 13px "Noto Sans KR"';
+        ctx.fillText('완성 접시', plate.x + plate.w / 2, plate.y + 84);
+      }
+
+      // 8) 재료 보관함 (하단 슬롯)
+      for (const slot of getIngredientSlots()) {
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.94)';
+        drawRoundRect(slot.x, slot.y, slot.w, slot.h, 12);
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(251, 191, 36, 0.45)';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+
+        ctx.font = '32px serif';
+        ctx.textAlign = 'center';
+        ctx.fillText(slot.data.emoji, slot.x + slot.w / 2, slot.y + 38);
+        ctx.fillStyle = '#f8fafc';
+        ctx.font = 'bold 12px "Noto Sans KR"';
+        ctx.fillText(slot.data.name, slot.x + slot.w / 2, slot.y + 60);
+      }
+
+      // 9) 버리기 쓰레기통 영역
+      const trash = COOKING.zones.trash;
+      ctx.fillStyle = 'rgba(127, 29, 29, 0.85)';
+      drawRoundRect(trash.x, trash.y, trash.w, trash.h, 14);
+      ctx.fill();
+      ctx.strokeStyle = '#f87171';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.font = '32px serif';
+      ctx.fillText('🗑️', trash.x + trash.w / 2, trash.y + 44);
+      ctx.fillStyle = '#fecaca';
+      ctx.font = 'bold 12px "Noto Sans KR"';
+      ctx.fillText('버리기', trash.x + trash.w / 2, trash.y + 70);
+
+      // 10) 파티클 & 김 효과
+      for (const p of GAME_STATE.particles) {
+        const alpha = Math.max(0, p.life / p.maxLife);
+        ctx.globalAlpha = alpha;
+        ctx.fillStyle = p.color;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+
+      // 11) 드래그 중인 아이템
+      if (INPUT.dragItem) {
+        ctx.font = '54px serif';
+        ctx.textAlign = 'center';
+        ctx.fillText(INPUT.dragItem.emoji, INPUT.x, INPUT.y + 18);
+        ctx.fillStyle = '#fef08a';
+        ctx.font = 'bold 13px "Noto Sans KR"';
+        ctx.fillText(INPUT.dragItem.name, INPUT.x, INPUT.y + 38);
+      }
+
+      // 12) 플로팅 텍스트
+      for (const t of GAME_STATE.floatingTexts) {
+        ctx.globalAlpha = Math.max(0, t.life / t.maxLife);
+        ctx.fillStyle = t.color;
+        ctx.font = '900 22px "Noto Sans KR"';
+        ctx.textAlign = 'center';
+        ctx.fillText(t.text, t.x, t.y);
+      }
+      ctx.globalAlpha = 1;
+
+      ctx.restore();
+    }
+
+    /*************************************************************************
+     * 16. 메인 게임 루프 & UI 버튼 바인딩
+     *************************************************************************/
+    function gameLoop(timestamp) {
+      if (!GAME_STATE.lastTime) GAME_STATE.lastTime = timestamp;
+      const dt = Math.min(0.05, (timestamp - GAME_STATE.lastTime) / 1000);
+      GAME_STATE.lastTime = timestamp;
+
+      update(dt);
+      render();
+      requestAnimationFrame(gameLoop);
+    }
+
+    // 버튼 이벤트 바인딩
+    document.getElementById('btn-serve-walkin').addEventListener('click', () => ORDERS.serve('walkin'));
+    document.getElementById('btn-serve-delivery').addEventListener('click', () => ORDERS.serve('delivery'));
+    document.getElementById('btn-clear-trash').addEventListener('click', () => {
+      clearAllStations();
+      UI.updateHUD();
+      UI.showToast('작업대를 깨끗하게 비웠습니다.', 'info');
+    });
+
+    // 레시피 도감 모달
+    const recipeModal = document.getElementById('modal-recipes');
+    document.getElementById('btn-recipe-book').addEventListener('click', () => {
+      UI.renderRecipeModal();
+      recipeModal.classList.remove('hidden');
+    });
+    document.getElementById('btn-close-recipes').addEventListener('click', () => recipeModal.classList.add('hidden'));
+
+    // 재시작 확인 모달
+    const resetModal = document.getElementById('modal-reset');
+    document.getElementById('btn-reset-game').addEventListener('click', () => resetModal.classList.remove('hidden'));
+    document.getElementById('btn-cancel-reset').addEventListener('click', () => resetModal.classList.add('hidden'));
+    document.getElementById('btn-confirm-reset').addEventListener('click', () => {
+      resetModal.classList.add('hidden');
+      SAVE.reset();
+    });
+
+    window.addEventListener('resize', resizeCanvas);
+    window.onload = () => {
+      SAVE.load();
+      resizeCanvas();
+      UI.updateHUD();
+      ORDERS.spawnOrder('walkin');
+      ORDERS.spawnOrder('delivery');
+      requestAnimationFrame(gameLoop);
+    };
+  </script>
+</body>
+</html>

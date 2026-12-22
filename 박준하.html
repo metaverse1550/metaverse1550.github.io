@@ -1,0 +1,1818 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>COUNTRY OF THE DAMNED — 안의면</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<style>
+  :root {
+    --vhs-green: #b7c4ad;
+    --vhs-dim: #73806a;
+    --vhs-red: #c93b3b;
+    --vhs-escape: #56e38f;
+    --vhs-gold: #e5c67a;
+    --vhs-bg: #070907;
+    --panel-bg: rgba(8, 12, 9, 0.92);
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
+  html, body {
+    width: 100%; height: 100%; overflow: hidden;
+    background: var(--vhs-bg); color: var(--vhs-green);
+    font-family: "Courier New", "Malgun Gothic", monospace;
+  }
+  #game-canvas {
+    position: fixed; inset: 0; width: 100%; height: 100%; display: block;
+    filter: contrast(1.08) saturate(0.72) brightness(0.96);
+  }
+
+  /* VHS VISUAL EFFECTS */
+  .vhs-layer { position: fixed; inset: 0; pointer-events: none; z-index: 10; }
+  #vhs-scanlines {
+    background: repeating-linear-gradient(
+      to bottom,
+      rgba(0,0,0,0) 0px, rgba(0,0,0,0) 2px,
+      rgba(0,0,0,0.22) 3px, rgba(0,0,0,0.22) 4px
+    );
+    opacity: 0.55;
+  }
+  #vhs-vignette {
+    background: radial-gradient(circle at center, transparent 40%, rgba(0,0,0,0.72) 82%, rgba(0,0,0,0.95) 100%);
+    transition: background 0.25s ease, box-shadow 0.25s ease;
+  }
+  #vhs-vignette.chase { box-shadow: inset 0 0 140px rgba(170, 20, 20, 0.78); }
+  #vhs-vignette.hiding {
+    background: radial-gradient(circle at center, transparent 20%, rgba(0,0,0,0.88) 64%, rgba(0,0,0,0.98) 100%);
+  }
+  #vhs-grain {
+    opacity: 0.085;
+    background-image:
+      radial-gradient(rgba(255,255,255,0.7) 1px, transparent 0),
+      radial-gradient(rgba(200,220,190,0.5) 1px, transparent 0);
+    background-size: 6px 6px, 9px 9px;
+    background-position: 0 0, 3px 4px;
+    animation: grainShift 0.22s steps(3) infinite;
+  }
+  @keyframes grainShift {
+    0% { transform: translate(0, 0); }
+    33% { transform: translate(-2px, 1px); }
+    66% { transform: translate(2px, -2px); }
+    100% { transform: translate(0, 0); }
+  }
+  #vhs-tracking {
+    position: fixed; left: 0; right: 0; height: 6px; top: -10px;
+    background: linear-gradient(90deg, transparent, rgba(210,225,200,0.2), rgba(255,255,255,0.3), transparent);
+    opacity: 0.55; pointer-events: none; z-index: 11;
+    animation: trackingMove 7.2s linear infinite;
+  }
+  @keyframes trackingMove {
+    0% { top: -4%; opacity: 0; }
+    10% { opacity: 0.6; }
+    88% { opacity: 0.45; }
+    100% { top: 104%; opacity: 0; }
+  }
+  #vhs-glitch-flash {
+    position: fixed; inset: 0; pointer-events: none; z-index: 15;
+    background: repeating-linear-gradient(
+      0deg,
+      rgba(255,255,255,0.08) 0px,
+      rgba(200,30,30,0.22) 3px,
+      rgba(0,0,0,0.25) 6px
+    );
+    opacity: 0; transition: opacity 0.08s linear;
+  }
+
+  /* HUD */
+  #hud {
+    position: fixed; inset: 0; pointer-events: none; z-index: 20;
+    padding: 18px 22px; display: none;
+    text-shadow: 1px 0 0 rgba(255,0,0,0.35), -1px 0 0 rgba(0,255,255,0.28), 0 0 8px rgba(0,0,0,0.9);
+  }
+  .hud-top-left { position: absolute; top: 18px; left: 22px; display: flex; flex-direction: column; gap: 6px; }
+  .rec-row { display: flex; align-items: center; gap: 8px; font-size: 14px; letter-spacing: 2px; font-weight: bold; }
+  .rec-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--vhs-red); box-shadow: 0 0 8px var(--vhs-red); animation: blink 1.1s steps(2) infinite; }
+  @keyframes blink { 0%, 49% { opacity: 1; } 50%, 100% { opacity: 0.15; } }
+  #hud-chapter { font-size: 13px; color: #d9e4cf; letter-spacing: 1px; }
+  #hud-objective { font-size: 13px; color: #b7c4ad; max-width: 420px; line-height: 1.4; background: rgba(0,0,0,0.45); padding: 6px 10px; border-left: 2px solid var(--vhs-green); }
+
+  /* DIEGETIC ESCAPE COMPASS */
+  #escape-hud {
+    position: absolute; top: 18px; left: 50%; transform: translateX(-50%);
+    display: none; flex-direction: column; align-items: center; gap: 4px;
+    background: rgba(14, 24, 16, 0.88); border: 1px solid rgba(86, 227, 143, 0.78);
+    padding: 8px 18px; border-radius: 4px; color: var(--vhs-escape);
+    box-shadow: 0 0 18px rgba(40, 180, 95, 0.25);
+  }
+  #escape-arrow { font-size: 24px; line-height: 1; display: inline-block; transition: transform 0.08s linear; }
+  #escape-dist { font-size: 13px; font-weight: bold; letter-spacing: 1.5px; }
+  #escape-key-hint { font-size: 11px; color: #f0d78c; }
+
+  .hud-top-right { position: absolute; top: 18px; right: 22px; text-align: right; display: flex; flex-direction: column; gap: 6px; font-size: 12px; }
+  #hud-watermark { letter-spacing: 2px; opacity: 0.72; font-size: 11px; }
+  .bar-row { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
+  .bar-wrap { width: 92px; height: 8px; border: 1px solid rgba(183,196,173,0.55); background: rgba(0,0,0,0.5); }
+  .bar-fill { height: 100%; background: var(--vhs-green); transition: width 0.12s linear; }
+  .bar-fill.low { background: var(--vhs-red); }
+  #hud-key-badge {
+    display: inline-block; padding: 3px 8px; border-radius: 3px; font-size: 11px; font-weight: bold;
+    border: 1px solid rgba(183,196,173,0.45); background: rgba(0,0,0,0.45); color: #cfd9c7;
+  }
+  #hud-key-badge.has-key { border-color: var(--vhs-gold); color: var(--vhs-gold); background: rgba(48, 38, 12, 0.65); }
+
+  .hud-bottom-left { position: absolute; bottom: 18px; left: 22px; font-size: 12px; opacity: 0.85; line-height: 1.5; }
+  .hud-bottom-right { position: absolute; bottom: 18px; right: 22px; text-align: right; font-size: 12px; opacity: 0.85; }
+  #hud-status { font-weight: bold; color: #f0d78c; margin-bottom: 4px; min-height: 18px; }
+
+  #npc-shout {
+    position: absolute; top: 152px; left: 50%; transform: translateX(-50%);
+    padding: 8px 18px; background: rgba(45, 8, 8, 0.90);
+    border: 1px solid rgba(201, 59, 59, 0.85); border-radius: 4px;
+    color: #ffd7c2; font-size: 15px; font-weight: bold; letter-spacing: 1px;
+    text-shadow: 0 0 8px rgba(255, 40, 40, 0.65);
+    display: none; pointer-events: none; z-index: 25;
+  }
+  #crosshair {
+    position: absolute; left: 50%; top: 50%; width: 6px; height: 6px;
+    margin-left: -3px; margin-top: -3px; border-radius: 50%;
+    background: rgba(220,235,210,0.65); box-shadow: 0 0 6px rgba(0,0,0,0.8);
+  }
+  #interact-prompt {
+    position: absolute; left: 50%; top: 56%; transform: translateX(-50%);
+    font-size: 14px; padding: 6px 14px; border-radius: 4px;
+    background: rgba(0,0,0,0.82); border: 1px solid rgba(183,196,173,0.65);
+    color: #eef5e8; display: none; letter-spacing: 0.5px;
+  }
+  #toast {
+    position: absolute; top: 96px; left: 50%; transform: translateX(-50%);
+    background: rgba(12,18,12,0.94); border: 1px solid rgba(183,196,173,0.65);
+    padding: 8px 18px; border-radius: 4px; font-size: 13px; color: #e8f2df;
+    display: none; text-align: center; max-width: 85vw;
+  }
+  #dialogue-box {
+    position: absolute; bottom: 56px; left: 50%; transform: translateX(-50%);
+    width: min(720px, 90vw); padding: 14px 18px;
+    background: rgba(5, 8, 6, 0.94); border: 1px solid rgba(183,196,173,0.6);
+    border-radius: 4px; display: none; pointer-events: auto;
+  }
+  #dialogue-speaker { font-size: 13px; color: var(--vhs-gold); margin-bottom: 6px; font-weight: bold; }
+  #dialogue-text { font-size: 14px; line-height: 1.55; color: #e4ede0; }
+  #dialogue-hint { font-size: 11px; opacity: 0.7; margin-top: 8px; text-align: right; }
+
+  /* SCREENS & MODALS */
+  .overlay-screen {
+    position: fixed; inset: 0; z-index: 30;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    background: rgba(4, 6, 5, 0.88); padding: 24px; text-align: center;
+  }
+  .overlay-screen.hidden { display: none; }
+  .title-badge { font-size: 12px; letter-spacing: 4px; color: var(--vhs-dim); margin-bottom: 12px; }
+  .game-title {
+    font-size: clamp(32px, 5vw, 58px); letter-spacing: 4px; font-weight: 800;
+    color: #e6efe0; text-shadow: 2px 0 0 rgba(200,40,40,0.55), -2px 0 0 rgba(70,170,180,0.45);
+    margin-bottom: 10px;
+  }
+  .game-subtitle { font-size: 14px; color: var(--vhs-green); opacity: 0.9; max-width: 630px; line-height: 1.65; margin-bottom: 24px; }
+  .btn-row { display: flex; flex-wrap: wrap; gap: 12px; justify-content: center; margin-top: 8px; }
+  .vhs-btn {
+    cursor: pointer; padding: 12px 26px; font-family: inherit; font-size: 14px; font-weight: bold;
+    letter-spacing: 1.5px; color: #edf4e7;
+    background: rgba(24, 34, 24, 0.92); border: 1px solid rgba(183,196,173,0.7);
+    border-radius: 4px; transition: all 0.16s ease;
+    box-shadow: 0 4px 16px rgba(0,0,0,0.55);
+  }
+  .vhs-btn:hover { background: rgba(45, 62, 45, 0.95); transform: translateY(-1px); }
+  .vhs-btn.danger { border-color: rgba(201,59,59,0.8); background: rgba(58,18,18,0.88); }
+  .vhs-btn.danger:hover { background: rgba(88,24,24,0.95); }
+  .controls-grid {
+    margin-top: 22px; font-size: 12px; color: var(--vhs-dim); line-height: 1.8;
+    border-top: 1px solid rgba(183,196,173,0.2); padding-top: 14px; max-width: 640px;
+  }
+  .modal-card {
+    width: min(660px, 92vw); max-height: 80vh; overflow-y: auto;
+    background: var(--panel-bg); border: 1px solid rgba(183,196,173,0.6);
+    border-radius: 6px; padding: 22px; text-align: left;
+  }
+  .modal-card h2 { font-size: 18px; letter-spacing: 2px; margin-bottom: 12px; color: #eaf2e4; border-bottom: 1px solid rgba(183,196,173,0.25); padding-bottom: 8px; }
+  .clue-item { padding: 10px 0; border-bottom: 1px dashed rgba(183,196,173,0.2); }
+  .clue-item strong { color: var(--vhs-gold); display: block; font-size: 13px; margin-bottom: 4px; }
+  .clue-item span { font-size: 13px; color: #cfd9c7; line-height: 1.45; }
+  #pointer-hint { font-size: 11px; color: #d6c993; margin-top: 10px; opacity: 0.92; }
+</style>
+</head>
+<body>
+
+<canvas id="game-canvas"></canvas>
+
+<!-- VHS VISUAL EFFECTS -->
+<div id="vhs-scanlines" class="vhs-layer"></div>
+<div id="vhs-grain" class="vhs-layer"></div>
+<div id="vhs-vignette" class="vhs-layer"></div>
+<div id="vhs-tracking"></div>
+<div id="vhs-glitch-flash"></div>
+
+<!-- IN-GAME HUD -->
+<div id="hud">
+  <div class="hud-top-left">
+    <div class="rec-row"><span class="rec-dot"></span><span>REC</span><span id="hud-time">02:14:07</span></div>
+    <div id="hud-chapter">CHAPTER 1 — 시골 진입 도로</div>
+    <div id="hud-objective">버려진 차량 근처에서 이형욱의 가방을 찾아보세요.</div>
+  </div>
+
+  <!-- DIEGETIC ESCAPE COMPASS -->
+  <div id="escape-hud">
+    <div id="escape-arrow">▲</div>
+    <div id="escape-dist">탈출 게이트: 280m</div>
+    <div id="escape-key-hint">열쇠 필요: 마을 집 1 서랍</div>
+  </div>
+
+  <div class="hud-top-right">
+    <div id="hud-watermark">COUNTRY OF THE DAMNED</div>
+    <div class="bar-row"><span>손전등 [F]</span><div class="bar-wrap"><div id="bar-battery" class="bar-fill" style="width:100%"></div></div></div>
+    <div class="bar-row"><span>체력 [Shift]</span><div class="bar-wrap"><div id="bar-stamina" class="bar-fill" style="width:100%"></div></div></div>
+    <div><span id="hud-key-badge">🗝 탈출문 열쇠: 미보유</span></div>
+    <div id="hud-signal">휴대전화 신호: █░░░ (미약)</div>
+  </div>
+  <div id="crosshair"></div>
+  <div id="interact-prompt">[E] 상호작용</div>
+  <div id="npc-shout"></div>
+  <div id="toast"></div>
+  <div id="dialogue-box">
+    <div id="dialogue-speaker"></div>
+    <div id="dialogue-text"></div>
+    <div id="dialogue-hint">[E] 또는 클릭하여 닫기</div>
+  </div>
+  <div class="hud-bottom-left">
+    WASD 이동 · 마우스(클릭 드래그 가능) 시점 · Space 점프 · Shift 달리기 · E 조사/숨기 · F 손전등 · J 일지 · ESC 일시정지
+  </div>
+  <div class="hud-bottom-right">
+    <div id="hud-status"></div>
+    <div id="hud-location">안의면 시골 진입 도로</div>
+  </div>
+</div>
+
+<!-- START SCREEN -->
+<div id="start-screen" class="overlay-screen">
+  <div class="title-badge">VHS ARCHIVE // 1998.10.24 // ANUI-MYEON</div>
+  <h1 class="game-title">COUNTRY OF THE DAMNED</h1>
+  <p class="game-subtitle">
+    갑자기 연락이 끊긴 친구 <strong>이형욱</strong>의 마지막 흔적은 경상남도 안의면의 깊은 숲 너머 외딴 마을에 남아 있었다.<br />
+    끝없이 이어지는 시골 도로와 어두운 숲길, 기괴한 사진들이 걸린 마을 주택과 창고, 폐시설을 지나 제단까지 도달하라.
+  </p>
+  <div class="btn-row">
+    <button id="btn-start" class="vhs-btn">새 게임 시작</button>
+  </div>
+  <div id="pointer-hint">※ 브라우저/미리보기 창이 마우스 잠금을 차단해도 화면을 클릭한 채 드래그하여 시점을 회전할 수 있습니다.</div>
+  <div class="controls-grid">
+    <strong>조작법:</strong> WASD 이동 | 마우스 시점 회전(드래그 지원) | Space 점프 | Shift 달리기<br />
+    E 상호작용 / 서랍 열기 / 숨기 / 게이트 탈출 | F 손전등 | J 또는 Tab 탐색 일지 | ESC 일시정지
+  </div>
+</div>
+
+<!-- PAUSE SCREEN -->
+<div id="pause-screen" class="overlay-screen hidden">
+  <div class="title-badge">PAUSED // COUNTRY OF THE DAMNED</div>
+  <h2 class="game-title" style="font-size:34px;">일시정지</h2>
+  <p class="game-subtitle">체크포인트가 구역별로 자동 저장됩니다.</p>
+  <div class="btn-row">
+    <button id="btn-resume" class="vhs-btn">계속하기</button>
+    <button id="btn-restart-cp" class="vhs-btn">체크포인트 재시작</button>
+    <button id="btn-quit" class="vhs-btn danger">타이틀로 돌아가기</button>
+  </div>
+</div>
+
+<!-- JOURNAL MODAL -->
+<div id="journal-screen" class="overlay-screen hidden">
+  <div class="modal-card">
+    <h2>탐색 일지 — COUNTRY OF THE DAMNED</h2>
+    <p style="font-size:13px;color:#b7c4ad;margin-bottom:12px;">현재 목표: <span id="journal-objective"></span></p>
+    <div id="journal-list"></div>
+    <div class="btn-row" style="margin-top:16px;justify-content:flex-end;">
+      <button id="btn-close-journal" class="vhs-btn">닫기 [J/Tab]</button>
+    </div>
+  </div>
+</div>
+
+<!-- ENDING / GAME OVER SCREEN -->
+<div id="ending-screen" class="overlay-screen hidden">
+  <div class="title-badge" id="ending-badge">VHS TAPE END</div>
+  <h2 class="game-title" id="ending-title" style="font-size:36px;">ENDING</h2>
+  <p class="game-subtitle" id="ending-desc"></p>
+  <div class="btn-row">
+    <button id="btn-ending-cp" class="vhs-btn">마지막 체크포인트 재시작</button>
+    <button id="btn-ending-title" class="vhs-btn danger">처음부터 다시 시작</button>
+  </div>
+</div>
+
+<script>
+(function () {
+  "use strict";
+
+  /* ==========================================================================
+   * 1. CONFIG
+   * ========================================================================== */
+  const CONFIG = {
+    PLAYER_HEIGHT: 1.72,
+    WALK_SPEED: 5.2,
+    SPRINT_SPEED: 9.2,
+    JUMP_FORCE: 6.2,
+    GRAVITY: 18.0,
+    MOUSE_SENS: 0.0022,
+    DRAG_SENS: 0.0046,
+    BATTERY_DRAIN: 1.15,
+    BATTERY_RECHARGE: 3.4,
+    STAMINA_DRAIN: 21,
+    STAMINA_REGEN: 18,
+    CREATURE_PATROL_SPEED: 2.4,
+    CREATURE_CHASE_SPEED: 6.25,
+    CREATURE_CATCH_DIST: 2.15,
+    EXIT_GATE_Z: 55,
+    FOG_DENSITY: 0.024
+  };
+
+  /* ==========================================================================
+   * 2. GAME STATE
+   * ========================================================================== */
+  const GAME_STATE = {
+    mode: "start", // start | playing | paused | journal | ending
+    time: 0,
+    chapter: 1,
+    battery: 100,
+    stamina: 100,
+    flashlightOn: true,
+    isHiding: false,
+    chaseActive: false,
+    silhouetteTriggered: false,
+    dialogueOpen: false,
+    hasEscapeKey: false,
+    drawerOpened: false,
+    clues: [],
+    flags: {
+      foundBag: false,
+      sawSilhouette: false,
+      enteredVillage: false,
+      talkedHeadman: false,
+      talkedVillager: false,
+      foundPhotoMonster: false,
+      foundPhotoElders: false,
+      foundWarehouseMemo: false,
+      foundBattery: false,
+      foundFacilityDoc: false,
+      foundAltarBody: false
+    },
+    checkpoint: { chapter: 1, x: 0, z: 50, yaw: 0, chaseActive: false },
+    toastTimer: 0
+  };
+
+  /* ==========================================================================
+   * 3. INPUT (Safe Pointer Lock + Click-and-Drag Fallback)
+   * ========================================================================== */
+  const INPUT = {
+    keys: {},
+    pointerLocked: false,
+    dragging: false,
+    lastMouseX: 0,
+    lastMouseY: 0,
+    init() {
+      window.addEventListener("keydown", (e) => {
+        const code = e.code;
+        this.keys[code] = true;
+
+        if ((code === "Tab" || code === "KeyJ") && (GAME_STATE.mode === "playing" || GAME_STATE.mode === "journal")) {
+          e.preventDefault();
+          UI.toggleJournal();
+          return;
+        }
+        if (code === "Escape") {
+          if (GAME_STATE.dialogueOpen) UI.hideDialogue();
+          else if (GAME_STATE.mode === "journal") UI.toggleJournal();
+          else if (GAME_STATE.mode === "playing") PAUSE.open();
+          else if (GAME_STATE.mode === "paused") PAUSE.resume();
+          return;
+        }
+        if (GAME_STATE.mode !== "playing") return;
+
+        if (code === "KeyF") ITEMS.toggleFlashlight();
+        else if (code === "KeyE") {
+          if (GAME_STATE.dialogueOpen) UI.hideDialogue();
+          else INTERACTION.trigger();
+        } else if (code === "Space") PLAYER.jump();
+      });
+
+      window.addEventListener("keyup", (e) => { this.keys[e.code] = false; });
+
+      document.addEventListener("pointerlockchange", () => {
+        this.pointerLocked = document.pointerLockElement === WORLD.canvas;
+      });
+
+      window.addEventListener("mousemove", (e) => {
+        if (GAME_STATE.mode !== "playing" || GAME_STATE.dialogueOpen) return;
+        if (this.pointerLocked) {
+          PLAYER.yaw -= e.movementX * CONFIG.MOUSE_SENS;
+          PLAYER.pitch = Math.max(-1.25, Math.min(1.25, PLAYER.pitch - e.movementY * CONFIG.MOUSE_SENS));
+        } else if (this.dragging) {
+          const dx = e.clientX - this.lastMouseX;
+          const dy = e.clientY - this.lastMouseY;
+          this.lastMouseX = e.clientX;
+          this.lastMouseY = e.clientY;
+          PLAYER.yaw -= dx * CONFIG.DRAG_SENS;
+          PLAYER.pitch = Math.max(-1.25, Math.min(1.25, PLAYER.pitch - dy * CONFIG.DRAG_SENS));
+        }
+      });
+
+      WORLD.canvas.addEventListener("mousedown", (e) => {
+        if (GAME_STATE.mode !== "playing") return;
+        if (GAME_STATE.dialogueOpen) { UI.hideDialogue(); return; }
+        this.dragging = true;
+        this.lastMouseX = e.clientX;
+        this.lastMouseY = e.clientY;
+        if (!this.pointerLocked) this.requestPointerLockSafe();
+      });
+      window.addEventListener("mouseup", () => { this.dragging = false; });
+    },
+    requestPointerLockSafe() {
+      try {
+        if (WORLD.canvas && WORLD.canvas.requestPointerLock) {
+          const res = WORLD.canvas.requestPointerLock();
+          if (res && typeof res.catch === "function") res.catch(() => {});
+        }
+      } catch (err) {}
+    },
+    exitPointerLockSafe() {
+      try {
+        if (document.pointerLockElement && document.exitPointerLock) document.exitPointerLock();
+      } catch (err) {}
+    }
+  };
+
+  /* ==========================================================================
+   * 4. PLAYER
+   * ========================================================================== */
+  const PLAYER = {
+    position: new THREE.Vector3(0, CONFIG.PLAYER_HEIGHT, 50),
+    velocity: new THREE.Vector3(),
+    yaw: 0,
+    pitch: 0,
+    onGround: true,
+    bobTime: 0,
+    footstepTimer: 0,
+    jump() {
+      if (this.onGround && !GAME_STATE.isHiding) {
+        this.velocity.y = CONFIG.JUMP_FORCE;
+        this.onGround = false;
+      }
+    },
+    update(dt) {
+      if (GAME_STATE.dialogueOpen) return;
+
+      let moveZ = 0, moveX = 0;
+      if (INPUT.keys.KeyW || INPUT.keys.ArrowUp) moveZ += 1;
+      if (INPUT.keys.KeyS || INPUT.keys.ArrowDown) moveZ -= 1;
+      if (INPUT.keys.KeyA || INPUT.keys.ArrowLeft) moveX -= 1;
+      if (INPUT.keys.KeyD || INPUT.keys.ArrowRight) moveX += 1;
+
+      const moving = moveX !== 0 || moveZ !== 0;
+      const wantsSprint = (INPUT.keys.ShiftLeft || INPUT.keys.ShiftRight) && moving && !GAME_STATE.isHiding;
+      const sprinting = wantsSprint && GAME_STATE.stamina > 2;
+
+      if (sprinting) GAME_STATE.stamina = Math.max(0, GAME_STATE.stamina - CONFIG.STAMINA_DRAIN * dt);
+      else GAME_STATE.stamina = Math.min(100, GAME_STATE.stamina + CONFIG.STAMINA_REGEN * dt);
+
+      if (moving && GAME_STATE.isHiding && sprinting) GAME_STATE.isHiding = false;
+
+      const speed = GAME_STATE.isHiding ? CONFIG.WALK_SPEED * 0.35 : (sprinting ? CONFIG.SPRINT_SPEED : CONFIG.WALK_SPEED);
+      const forwardX = -Math.sin(this.yaw);
+      const forwardZ = -Math.cos(this.yaw);
+      const rightX = Math.cos(this.yaw);
+      const rightZ = -Math.sin(this.yaw);
+
+      let dx = forwardX * moveZ + rightX * moveX;
+      let dz = forwardZ * moveZ + rightZ * moveX;
+      const len = Math.hypot(dx, dz);
+      if (len > 0) {
+        dx = (dx / len) * speed * dt;
+        dz = (dz / len) * speed * dt;
+      }
+
+      const nextX = this.position.x + dx;
+      if (!WORLD.hitsCollider(nextX, this.position.z, 0.46)) this.position.x = nextX;
+      const nextZ = this.position.z + dz;
+      if (!WORLD.hitsCollider(this.position.x, nextZ, 0.46)) this.position.z = nextZ;
+
+      this.position.x = Math.max(-44, Math.min(44, this.position.x));
+      this.position.z = Math.max(-254, Math.min(58, this.position.z));
+
+      const targetHeight = GAME_STATE.isHiding ? 1.05 : CONFIG.PLAYER_HEIGHT;
+      this.velocity.y -= CONFIG.GRAVITY * dt;
+      this.position.y += this.velocity.y * dt;
+      if (this.position.y <= targetHeight) {
+        this.position.y = targetHeight;
+        this.velocity.y = 0;
+        this.onGround = true;
+      }
+
+      if (moving && this.onGround) {
+        this.bobTime += dt * (sprinting ? 13 : 8);
+        this.footstepTimer -= dt;
+        if (this.footstepTimer <= 0) {
+          AUDIO.playFootstep(sprinting);
+          this.footstepTimer = sprinting ? 0.28 : 0.46;
+        }
+      } else {
+        this.bobTime = 0;
+      }
+
+      // Story & chapter zone triggers
+      const z = this.position.z;
+      if (z < 20 && GAME_STATE.chapter < 2) CHAPTER.advance(2, 0, 22);
+      if (z < -2 && !GAME_STATE.silhouetteTriggered) {
+        GAME_STATE.silhouetteTriggered = true;
+        ENEMY_AI.triggerSilhouetteSighting();
+      }
+      if (z < -42 && !GAME_STATE.flags.enteredVillage) {
+        GAME_STATE.flags.enteredVillage = true;
+        if (GAME_STATE.chapter < 3) CHAPTER.advance(3, 0, -46);
+      }
+      if (z < -105 && GAME_STATE.chapter < 4) CHAPTER.advance(4, 0, -104);
+      if (z < -155 && GAME_STATE.chapter < 5) CHAPTER.advance(5, 0, -152);
+    }
+  };
+
+  /* ==========================================================================
+   * 5. CAMERA
+   * ========================================================================== */
+  const CAMERA = {
+    cam: null,
+    flashlight: null,
+    flashTarget: null,
+    init() {
+      this.cam = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.1, 220);
+      this.flashlight = new THREE.SpotLight(0xfff1cc, 2.75, 42, Math.PI / 5.0, 0.46, 1.3);
+      this.flashTarget = new THREE.Object3D();
+      WORLD.scene.add(this.flashlight);
+      WORLD.scene.add(this.flashTarget);
+      this.flashlight.target = this.flashTarget;
+    },
+    update() {
+      if (!this.cam) return;
+      const bob = Math.sin(PLAYER.bobTime) * 0.045;
+      let shakeX = 0, shakeY = 0;
+      if (GAME_STATE.chaseActive) {
+        const d = ENEMY_AI.getDistanceToPlayer();
+        const intensity = Math.max(0, Math.min(1, 1 - d / 28)) * 0.09;
+        shakeX = (Math.random() - 0.5) * intensity;
+        shakeY = (Math.random() - 0.5) * intensity;
+      }
+      this.cam.position.set(PLAYER.position.x + shakeX, PLAYER.position.y + bob + shakeY, PLAYER.position.z);
+      this.cam.rotation.order = "YXZ";
+      this.cam.rotation.y = PLAYER.yaw;
+      this.cam.rotation.x = PLAYER.pitch;
+
+      this.flashlight.position.copy(this.cam.position);
+      const dir = new THREE.Vector3(0, 0, -1).applyEuler(this.cam.rotation);
+      this.flashTarget.position.copy(this.cam.position).add(dir.multiplyScalar(13));
+      const flicker = GAME_STATE.battery < 22 ? (Math.random() > 0.18 ? 1 : 0.25) : 1;
+      this.flashlight.intensity = (GAME_STATE.flashlightOn && GAME_STATE.battery > 0) ? 2.75 * flicker : 0;
+    },
+    resize() {
+      if (!this.cam) return;
+      this.cam.aspect = window.innerWidth / window.innerHeight;
+      this.cam.updateProjectionMatrix();
+    }
+  };
+
+  /* ==========================================================================
+   * 6. WORLD (Procedural Textures: Environment, Photos & Creature Skin)
+   * ========================================================================== */
+  const WORLD = {
+    canvas: null,
+    renderer: null,
+    scene: null,
+    colliders: [],
+    hidingSpots: [],
+    streetlights: [],
+    lanterns: [],
+    escapeBeacons: [],
+    escapeFlares: [],
+    exitGateBeacon: null,
+    peekTreePos: { x: 4.3, z: -8 },
+    drawerMesh: null,
+    keyMesh: null,
+    textures: {},
+    init() {
+      this.canvas = document.getElementById("game-canvas");
+      this.renderer = new THREE.WebGLRenderer({ canvas: this.canvas, antialias: true });
+      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      this.renderer.setSize(window.innerWidth, window.innerHeight);
+
+      this.scene = new THREE.Scene();
+      this.scene.background = new THREE.Color(0x080b08);
+      this.scene.fog = new THREE.FogExp2(0x090d0a, CONFIG.FOG_DENSITY);
+
+      const hemi = new THREE.HemisphereLight(0x46594d, 0x141812, 0.56);
+      this.scene.add(hemi);
+      const moon = new THREE.DirectionalLight(0x6c8278, 0.42);
+      moon.position.set(18, 52, 24);
+      this.scene.add(moon);
+
+      this.createTextures();
+      CAMERA.init();
+      MAP.build();
+      ENEMY_AI.build();
+
+      window.addEventListener("resize", () => {
+        this.renderer.setSize(window.innerWidth, window.innerHeight);
+        CAMERA.resize();
+      });
+    },
+    createTextures() {
+      const makeNoiseTex = (base, speck1, speck2, size = 128) => {
+        const c = document.createElement("canvas"); c.width = c.height = size;
+        const ctx = c.getContext("2d");
+        ctx.fillStyle = base; ctx.fillRect(0, 0, size, size);
+        for (let i = 0; i < 1400; i++) {
+          ctx.fillStyle = Math.random() > 0.5 ? speck1 : speck2;
+          ctx.fillRect(Math.random() * size, Math.random() * size, 2, 2);
+        }
+        const tex = new THREE.CanvasTexture(c);
+        tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+        return tex;
+      };
+      const makeCorrugatedTex = (base, dark, rust, size = 128) => {
+        const c = document.createElement("canvas"); c.width = c.height = size;
+        const ctx = c.getContext("2d");
+        for (let x = 0; x < size; x++) {
+          ctx.fillStyle = Math.sin((x / size) * Math.PI * 16) > 0 ? base : dark;
+          ctx.fillRect(x, 0, 1, size);
+        }
+        for (let i = 0; i < 360; i++) {
+          ctx.fillStyle = rust;
+          ctx.fillRect(Math.random() * size, Math.random() * size, 3, 4);
+        }
+        const tex = new THREE.CanvasTexture(c);
+        tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+        return tex;
+      };
+      const makeWoodPlankTex = (base, line, grain, size = 128) => {
+        const c = document.createElement("canvas"); c.width = c.height = size;
+        const ctx = c.getContext("2d");
+        ctx.fillStyle = base; ctx.fillRect(0, 0, size, size);
+        for (let y = 0; y < size; y += 16) {
+          ctx.fillStyle = line; ctx.fillRect(0, y, size, 2);
+          ctx.fillStyle = grain;
+          for (let i = 0; i < 20; i++) ctx.fillRect(Math.random() * size, y + 3 + Math.random() * 10, 14, 1);
+        }
+        const tex = new THREE.CanvasTexture(c);
+        tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+        return tex;
+      };
+      const makeSignTex = (title, sub, bg = "#272a25", fg = "#d6dac9") => {
+        const c = document.createElement("canvas"); c.width = 256; c.height = 128;
+        const ctx = c.getContext("2d");
+        ctx.fillStyle = bg; ctx.fillRect(0, 0, 256, 128);
+        ctx.strokeStyle = "rgba(200,205,190,0.48)"; ctx.lineWidth = 5;
+        ctx.strokeRect(8, 8, 240, 112);
+        ctx.fillStyle = fg; ctx.font = "bold 40px Malgun Gothic, sans-serif"; ctx.textAlign = "center";
+        ctx.fillText(title, 128, 64);
+        if (sub) { ctx.font = "18px Malgun Gothic, sans-serif"; ctx.fillStyle = "#b4bca9"; ctx.fillText(sub, 128, 98); }
+        return new THREE.CanvasTexture(c);
+      };
+
+      // Polaroid 1: Dashcam headlight-lit Country Road Creature
+      const makeMonsterPhotoTex = () => {
+        const c = document.createElement("canvas"); c.width = 320; c.height = 240;
+        const ctx = c.getContext("2d");
+        ctx.fillStyle = "#1e1f1c"; ctx.fillRect(0, 0, 320, 240);
+        ctx.fillStyle = "#060806"; ctx.fillRect(14, 14, 292, 182);
+        const grad = ctx.createRadialGradient(160, 196, 12, 160, 150, 180);
+        grad.addColorStop(0, "rgba(225, 222, 180, 0.72)");
+        grad.addColorStop(0.55, "rgba(110, 108, 80, 0.28)");
+        grad.addColorStop(1, "rgba(0,0,0,0)");
+        ctx.fillStyle = grad; ctx.fillRect(14, 14, 292, 182);
+        ctx.fillStyle = "rgba(180,175,140,0.4)"; ctx.fillRect(156, 148, 8, 42);
+        ctx.strokeStyle = "#8f897c"; ctx.lineWidth = 10; ctx.lineCap = "round";
+        ctx.beginPath(); ctx.moveTo(96, 98); ctx.quadraticCurveTo(160, 38, 220, 86); ctx.stroke();
+        ctx.lineWidth = 6;
+        ctx.beginPath(); ctx.moveTo(98, 98); ctx.lineTo(58, 178); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(118, 88); ctx.lineTo(148, 182); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(214, 86); ctx.lineTo(264, 176); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(212, 92); ctx.lineTo(176, 146); ctx.lineTo(205, 182); ctx.stroke();
+        ctx.fillStyle = "#b5afa0"; ctx.beginPath(); ctx.ellipse(98, 108, 15, 19, 0.2, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = "#0b0c0b"; ctx.beginPath(); ctx.arc(92, 103, 3.5, 0, Math.PI * 2); ctx.arc(104, 104, 3.5, 0, Math.PI * 2); ctx.fill();
+        ctx.fillRect(92, 114, 12, 6);
+        for (let i = 0; i < 650; i++) {
+          ctx.fillStyle = `rgba(220,220,200,${Math.random() * 0.16})`;
+          ctx.fillRect(14 + Math.random() * 292, 14 + Math.random() * 182, 2, 1);
+        }
+        ctx.fillStyle = "#e0d8c0"; ctx.font = "11px monospace";
+        ctx.fillText("1997.10.22  02:41 AM  안의면 국도", 22, 222);
+        return new THREE.CanvasTexture(c);
+      };
+
+      // Polaroid 2: Stiff village elders group photo in front of red-brick hall
+      const makeEldersPhotoTex = () => {
+        const c = document.createElement("canvas"); c.width = 320; c.height = 240;
+        const ctx = c.getContext("2d");
+        ctx.fillStyle = "#22211e"; ctx.fillRect(0, 0, 320, 240);
+        ctx.fillStyle = "#4d2b24"; ctx.fillRect(14, 14, 292, 182);
+        ctx.fillStyle = "rgba(25,12,10,0.45)";
+        for (let y = 14; y < 196; y += 10) ctx.fillRect(14, y, 292, 2);
+        ctx.fillStyle = "#181f1b"; ctx.fillRect(178, 52, 82, 118);
+        ctx.fillStyle = "#c9b587"; ctx.fillRect(156, 48, 22, 74);
+        [46, 82, 118, 152, 186, 222, 258].forEach((x, idx) => {
+          const suit = idx === 4 ? "#6e6858" : (idx === 3 ? "#4b4e4c" : "#1c1e21");
+          ctx.fillStyle = suit; ctx.fillRect(x - 14, 118, 28, 78);
+          ctx.fillStyle = "#d0ccc0"; ctx.fillRect(x - 4, 118, 8, 20);
+          ctx.fillStyle = "#a38d78"; ctx.beginPath(); ctx.arc(x, 102, 11, 0, Math.PI * 2); ctx.fill();
+          ctx.fillStyle = "#111"; ctx.fillRect(x - 5, 99, 3, 2); ctx.fillRect(x + 2, 99, 3, 2);
+          if (idx === 4) { ctx.fillStyle = "#5c5448"; ctx.fillRect(x - 12, 88, 24, 6); }
+        });
+        ctx.fillStyle = "#d8d1be"; ctx.font = "11px Malgun Gothic, sans-serif";
+        ctx.fillText("안의면 마을회관 보존회 (외부인 출입금지)", 22, 222);
+        return new THREE.CanvasTexture(c);
+      };
+
+      // Mottled ashy skin texture with grime & veins for Country Road Creature
+      const makeCreatureSkinTex = () => {
+        const c = document.createElement("canvas"); c.width = c.height = 256;
+        const ctx = c.getContext("2d");
+        ctx.fillStyle = "#6c655c"; ctx.fillRect(0, 0, 256, 256);
+        for (let i = 0; i < 1800; i++) {
+          ctx.fillStyle = Math.random() > 0.5 ? "rgba(42,36,32,0.35)" : "rgba(138,130,118,0.22)";
+          ctx.fillRect(Math.random() * 256, Math.random() * 256, 2 + Math.random() * 4, 2 + Math.random() * 4);
+        }
+        ctx.strokeStyle = "rgba(48,30,28,0.44)"; ctx.lineWidth = 1.4;
+        for (let v = 0; v < 26; v++) {
+          let x = Math.random() * 256, y = Math.random() * 256;
+          ctx.beginPath(); ctx.moveTo(x, y);
+          for (let s = 0; s < 5; s++) {
+            x += (Math.random() - 0.5) * 32; y += (Math.random() - 0.5) * 32;
+            ctx.lineTo(x, y);
+          }
+          ctx.stroke();
+        }
+        const tex = new THREE.CanvasTexture(c);
+        tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+        return tex;
+      };
+
+      this.textures.ground = makeNoiseTex("#151f14", "#0e150e", "#202c1b");
+      this.textures.ground.repeat.set(36, 72);
+      this.textures.road = makeNoiseTex("#232523", "#181a18", "#31332f");
+      this.textures.road.repeat.set(2, 48);
+      this.textures.wall = makeNoiseTex("#42433b", "#31322c", "#52534a");
+      this.textures.concrete = makeNoiseTex("#3e423d", "#2c2f2c", "#50544e");
+      this.textures.wood = makeWoodPlankTex("#3e2b1d", "#1b120b", "rgba(92,65,42,0.42)");
+      this.textures.bark = makeNoiseTex("#241e17", "#17120e", "#332920");
+      this.textures.corrugated = makeCorrugatedTex("#3e453d", "#272c27", "rgba(95,50,26,0.34)");
+      this.textures.slateRoof = makeCorrugatedTex("#2c302e", "#191c1a", "rgba(55,38,28,0.28)");
+      this.textures.signVillage = makeSignTex("안의면", "외지인 출입 주의");
+      this.textures.signForest = makeSignTex("안의면 →", "숲길 400m", "#252923", "#ccd6c2");
+      this.textures.signWarning = makeSignTex("출입금지", "위험 / 폐쇄 시설", "#3a211c", "#e8be9e");
+      this.textures.signExit = makeSignTex("탈출 도로", "국도 방면 ↑", "#1d2b1f", "#cbe0be");
+      this.textures.photoMonster = makeMonsterPhotoTex();
+      this.textures.photoElders = makeEldersPhotoTex();
+      this.textures.creatureSkin = makeCreatureSkinTex();
+    },
+    addCollider(minX, maxX, minZ, maxZ) {
+      this.colliders.push({ minX, maxX, minZ, maxZ });
+    },
+    hitsCollider(x, z, r) {
+      for (const c of this.colliders) {
+        if (x + r > c.minX && x - r < c.maxX && z + r > c.minZ && z - r < c.maxZ) return true;
+      }
+      return false;
+    },
+    getRoadCenterX(z) {
+      if (z <= 20 && z >= -38) return Math.sin((z - 20) * 0.085) * 6.0;
+      if (z <= -105 && z >= -155) return Math.sin((z + 105) * 0.1) * 7.0;
+      if (z <= -195 && z >= -235) return Math.sin((z + 195) * 0.11) * 5.8;
+      return 0;
+    },
+    updateLights() {
+      for (const s of this.streetlights) {
+        const flick = Math.sin(GAME_STATE.time * 5.2 + s.phase) > 0.92 ? 0.25 : 1.0;
+        s.light.intensity = s.baseIntensity * flick;
+      }
+      for (const l of this.lanterns) {
+        const flick = 0.72 + Math.sin(GAME_STATE.time * 9.0 + l.phase) * 0.25;
+        l.light.intensity = l.baseIntensity * flick;
+      }
+      const pulse = 0.55 + Math.abs(Math.sin(GAME_STATE.time * 6.5)) * 1.4;
+      for (const b of this.escapeBeacons) {
+        b.mesh.visible = GAME_STATE.chaseActive;
+        b.light.intensity = GAME_STATE.chaseActive ? pulse : 0;
+      }
+      for (const f of this.escapeFlares) f.mesh.visible = GAME_STATE.chaseActive;
+
+      if (this.exitGateBeacon) {
+        const unlockedReady = GAME_STATE.chaseActive && GAME_STATE.hasEscapeKey;
+        this.exitGateBeacon.light.intensity = unlockedReady ? 2.8 + Math.sin(GAME_STATE.time * 9) * 0.8 : (GAME_STATE.chaseActive ? 1.8 : 0.4);
+        this.exitGateBeacon.bulb.material.color.setHex(unlockedReady ? 0x56e38f : 0xc93838);
+      }
+
+      const z = PLAYER.position.z;
+      const targetFog = z < -195 ? 0.035 : (z < -105 ? 0.029 : (z < 20 && z > -42 ? 0.028 : 0.021));
+      this.scene.fog.density += (targetFog - this.scene.fog.density) * 0.02;
+    }
+  };
+
+  /* ==========================================================================
+   * 7. MAP (320m Connected World: z = +60 to -260)
+   * ========================================================================== */
+  const MAP = {
+    build() {
+      const ground = new THREE.Mesh(
+        new THREE.PlaneGeometry(150, 350),
+        new THREE.MeshStandardMaterial({ map: WORLD.textures.ground, roughness: 1 })
+      );
+      ground.rotation.x = -Math.PI / 2; ground.position.set(0, 0, -100);
+      WORLD.scene.add(ground);
+
+      const roadMat = new THREE.MeshStandardMaterial({ map: WORLD.textures.road, roughness: 0.96 });
+      const trailMat = new THREE.MeshStandardMaterial({ map: WORLD.textures.bark, color: 0x3b3126, roughness: 1 });
+      for (let z = 60; z > -255; z -= 5) {
+        const zNext = z - 5;
+        const x1 = WORLD.getRoadCenterX(z), x2 = WORLD.getRoadCenterX(zNext);
+        const dx = x2 - x1, dz = zNext - z;
+        const len = Math.hypot(dx, dz) + 0.6;
+        const isTrail = (z <= 20 && z > -42) || (z <= -105 && z > -155) || (z <= -195 && z > -235);
+        const seg = new THREE.Mesh(new THREE.PlaneGeometry(isTrail ? 4.4 : 7.0, len), isTrail ? trailMat : roadMat);
+        seg.rotation.x = -Math.PI / 2;
+        seg.rotation.z = Math.atan2(dx, -dz);
+        seg.position.set((x1 + x2) / 2, 0.02, (z + zNext) / 2);
+        WORLD.scene.add(seg);
+      }
+
+      // Zone 1: Locked Iron Escape Gate at z = +55
+      this.buildEscapeGate(0, CONFIG.EXIT_GATE_Z);
+
+      // Zone 1: Abandoned Car + 이형욱's Bag
+      this.buildAbandonedCar(-2.8, 42);
+      const bag = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.38, 0.35), new THREE.MeshStandardMaterial({ color: 0x3b4d3e }));
+      bag.position.set(2.1, 0.19, 37); bag.rotation.y = 0.4;
+      WORLD.scene.add(bag);
+
+      // Zone 2: 긴 숲길 1 — signposts, fallen logs & thick pine tree for 3s creature peek
+      this.buildSignpost(WORLD.getRoadCenterX(18) + 3.2, 18, WORLD.textures.signForest);
+      this.buildSignpost(WORLD.getRoadCenterX(-36) - 3.0, -36, WORLD.textures.signVillage);
+      this.buildFallenBranches();
+
+      const peekZ = -8;
+      const peekTreeX = WORLD.getRoadCenterX(peekZ) + 4.3;
+      const peekTrunk = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.56, 0.74, 11.5, 8),
+        new THREE.MeshStandardMaterial({ map: WORLD.textures.bark, color: 0x1e1812 })
+      );
+      peekTrunk.position.set(peekTreeX, 5.75, peekZ);
+      const peekCrown = new THREE.Mesh(
+        new THREE.ConeGeometry(3.4, 7.2, 7),
+        new THREE.MeshStandardMaterial({ color: 0x101d11, roughness: 1 })
+      );
+      peekCrown.position.set(peekTreeX, 11.8, peekZ);
+      WORLD.scene.add(peekTrunk, peekCrown);
+      WORLD.addCollider(peekTreeX - 0.75, peekTreeX + 0.75, peekZ - 0.75, peekZ + 0.75);
+      WORLD.peekTreePos = { x: peekTreeX, z: peekZ };
+
+      // Zone 3: 안의면 외딴 마을 (Houses, Warehouse, Photo Frames, Drawer/Key, Props)
+      this.buildHouse(-10, -58, 7.8, 6.2, true);   // House 1: Monster Photo + Drawer with Escape Key
+      this.buildHouse(10, -76, 7.6, 6.0, false);   // House 2: Elders Photo + Ritual Props
+      this.buildWarehouse(-10.5, -90, 9.2, 6.8);   // Warehouse: Sacrifice Memo + Victims' Shoes
+
+      this.buildStoneMonument(-4.6, -45);
+      this.buildStreetlight(-4.5, 36);
+      this.buildStreetlight(4.5, -52);
+      this.buildStreetlight(-4.5, -80);
+      this.buildPowerLines();
+      this.buildVillageProps();
+
+      // Zone 4: 긴 숲길 2 — Jangseung poles + battery box
+      this.buildJangseung(WORLD.getRoadCenterX(-118) - 2.9, -118);
+      this.buildJangseung(WORLD.getRoadCenterX(-138) + 2.9, -138);
+      const batBox = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.25, 0.3), new THREE.MeshStandardMaterial({ color: 0xd4b64e }));
+      batBox.position.set(WORLD.getRoadCenterX(-130) + 1.5, 0.14, -130);
+      WORLD.scene.add(batBox);
+
+      // Zone 5: 버려진 시설 (Boarded concrete building)
+      this.buildFacility(0, -172);
+
+      // Zone 6: 깊은 숲길 3 — Red flickering lanterns
+      for (let z = -200; z >= -232; z -= 8) {
+        const rx = WORLD.getRoadCenterX(z);
+        this.buildRedLantern(rx + (z % 16 === 0 ? 2.4 : -2.4), z);
+      }
+
+      // Zone 7: 숲속 제단 & 이형욱
+      this.buildAltar(0, -242);
+
+      // Escape beacons & road flares pointing back toward z = +55
+      for (let z = -234; z <= 50; z += 18) {
+        const rx = WORLD.getRoadCenterX(z);
+        this.buildEscapeBeacon(rx + (z % 36 === 0 ? -2.8 : 2.8), z);
+        if (z % 36 === 0) this.buildRoadFlare(rx, z);
+      }
+
+      // Hiding bushes across the world
+      const bushCoords = [
+        [WORLD.getRoadCenterX(5) + 4.5, 5],
+        [WORLD.getRoadCenterX(-20) - 4.2, -20],
+        [-5.2, -66], [5.8, -86],
+        [WORLD.getRoadCenterX(-124) - 4.0, -124],
+        [WORLD.getRoadCenterX(-146) + 4.0, -146],
+        [-6.5, -182], [6.5, -214], [-6.8, -230]
+      ];
+      for (const [bx, bz] of bushCoords) this.buildBush(bx, bz);
+
+      // Dense procedural forest lining the entire 320m corridor
+      this.buildForestTrees();
+
+      // Build Villager NPCs
+      NPC.buildAll();
+    },
+    buildEscapeGate(x, z) {
+      const g = new THREE.Group(); g.position.set(x, 0, z);
+      const pillarMat = new THREE.MeshStandardMaterial({ map: WORLD.textures.concrete, color: 0x3b3f39 });
+      const barMat = new THREE.MeshStandardMaterial({ color: 0x1b1e1b, roughness: 0.7, metalness: 0.65 });
+      const pL = new THREE.Mesh(new THREE.BoxGeometry(0.65, 3.2, 0.65), pillarMat); pL.position.set(-3.4, 1.6, 0);
+      const pR = pL.clone(); pR.position.x = 3.4;
+      const topBar = new THREE.Mesh(new THREE.BoxGeometry(7.2, 0.25, 0.25), barMat); topBar.position.set(0, 2.75, 0);
+      g.add(pL, pR, topBar);
+      for (let bx = -2.8; bx <= 2.8; bx += 0.56) {
+        const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 2.75, 6), barMat);
+        bar.position.set(bx, 1.38, 0); g.add(bar);
+      }
+      const sign = new THREE.Mesh(new THREE.PlaneGeometry(2.6, 0.9), new THREE.MeshStandardMaterial({ map: WORLD.textures.signExit }));
+      sign.position.set(0, 3.35, -0.2); sign.rotation.y = Math.PI; g.add(sign);
+      const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.16, 10, 10), new THREE.MeshBasicMaterial({ color: 0xc93838 }));
+      bulb.position.set(0, 3.95, 0); g.add(bulb);
+      const bLight = new THREE.PointLight(0x56e38f, 0.4, 18); bLight.position.set(0, 3.95, -0.6); g.add(bLight);
+      WORLD.exitGateBeacon = { bulb, light: bLight };
+      WORLD.scene.add(g);
+    },
+    buildHouse(cx, cz, w, d, hasDrawerAndKey) {
+      const h = 3.3, wt = 0.28;
+      const wallMat = new THREE.MeshStandardMaterial({ map: WORLD.textures.wall, roughness: 0.95 });
+      const darkWood = new THREE.MeshStandardMaterial({ map: WORLD.textures.wood, color: 0x3b2c1e });
+      const slateMat = new THREE.MeshStandardMaterial({ map: WORLD.textures.slateRoof, roughness: 0.9 });
+      const concMat = new THREE.MeshStandardMaterial({ map: WORLD.textures.concrete, color: 0x454944 });
+      const floor = new THREE.Mesh(new THREE.BoxGeometry(w, 0.26, d), concMat); floor.position.set(cx, 0.13, cz); WORLD.scene.add(floor);
+      const back = new THREE.Mesh(new THREE.BoxGeometry(w, h, wt), wallMat); back.position.set(cx, h / 2, cz - d / 2);
+      const left = new THREE.Mesh(new THREE.BoxGeometry(wt, h, d), wallMat); left.position.set(cx - w / 2, h / 2, cz);
+      const right = new THREE.Mesh(new THREE.BoxGeometry(wt, h, d), wallMat); right.position.set(cx + w / 2, h / 2, cz);
+      WORLD.scene.add(back, left, right);
+      WORLD.addCollider(cx - w / 2, cx + w / 2, cz - d / 2 - 0.25, cz - d / 2 + 0.25);
+      WORLD.addCollider(cx - w / 2 - 0.25, cx - w / 2 + 0.25, cz - d / 2, cz + d / 2);
+      WORLD.addCollider(cx + w / 2 - 0.25, cx + w / 2 + 0.25, cz - d / 2, cz + d / 2);
+
+      // Front wall with door opening
+      const fw = (w - 1.7) / 2;
+      const fL = new THREE.Mesh(new THREE.BoxGeometry(fw, h, wt), wallMat); fL.position.set(cx - w / 2 + fw / 2, h / 2, cz + d / 2);
+      const fR = new THREE.Mesh(new THREE.BoxGeometry(fw, h, wt), wallMat); fR.position.set(cx + w / 2 - fw / 2, h / 2, cz + d / 2);
+      const lintel = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.85, wt), wallMat); lintel.position.set(cx, h - 0.42, cz + d / 2);
+      WORLD.scene.add(fL, fR, lintel);
+      WORLD.addCollider(cx - w / 2, cx - 0.85, cz + d / 2 - 0.25, cz + d / 2 + 0.25);
+      WORLD.addCollider(cx + 0.85, cx + w / 2, cz + d / 2 - 0.25, cz + d / 2 + 0.25);
+
+      // Wooden maru porch
+      const porch = new THREE.Mesh(new THREE.BoxGeometry(w * 0.72, 0.22, 1.3), darkWood);
+      porch.position.set(cx, 0.22, cz + d / 2 + 0.65); WORLD.scene.add(porch);
+
+      // Slate gable roof
+      const sL = new THREE.Mesh(new THREE.BoxGeometry(w * 0.62, 0.16, d + 1.0), slateMat);
+      sL.position.set(cx - w * 0.26, h + 0.78, cz); sL.rotation.z = 0.44;
+      const sR = new THREE.Mesh(new THREE.BoxGeometry(w * 0.62, 0.16, d + 1.0), slateMat);
+      sR.position.set(cx + w * 0.26, h + 0.78, cz); sR.rotation.z = -0.44;
+      WORLD.scene.add(sL, sR);
+
+      // Framed barred windows
+      [-2.1, 2.1].forEach((ox) => {
+        const glass = new THREE.Mesh(new THREE.PlaneGeometry(1.1, 0.8), new THREE.MeshStandardMaterial({ color: 0x0b110d, emissive: 0x161209, emissiveIntensity: 0.35 }));
+        glass.position.set(cx + ox, 1.85, cz + d / 2 + 0.16); WORLD.scene.add(glass);
+        const frame = new THREE.Mesh(new THREE.BoxGeometry(1.22, 0.08, 0.06), darkWood);
+        frame.position.set(cx + ox, 2.28, cz + d / 2 + 0.18); WORLD.scene.add(frame);
+        const sill = frame.clone(); sill.position.y = 1.42; WORLD.scene.add(sill);
+      });
+
+      // Framed Creepy Polaroid Photo inside back wall
+      const photoTex = hasDrawerAndKey ? WORLD.textures.photoMonster : WORLD.textures.photoElders;
+      const pFrame = new THREE.Mesh(new THREE.BoxGeometry(1.65, 1.25, 0.06), darkWood);
+      pFrame.position.set(cx, 1.85, cz - d / 2 + 0.2);
+      const pArt = new THREE.Mesh(new THREE.PlaneGeometry(1.48, 1.1), new THREE.MeshBasicMaterial({ map: photoTex }));
+      pArt.position.set(cx, 1.85, cz - d / 2 + 0.24);
+      WORLD.scene.add(pFrame, pArt);
+
+      // Subtle warm bulb inside house
+      const hLight = new THREE.PointLight(0xffb870, 0.75, 11); hLight.position.set(cx, 2.6, cz); WORLD.scene.add(hLight);
+
+      if (hasDrawerAndKey) {
+        const desk = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.85, 0.75), darkWood);
+        desk.position.set(cx + 2.0, 0.425, cz - d / 2 + 0.75); WORLD.scene.add(desk);
+        const drawer = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.28, 0.55), new THREE.MeshStandardMaterial({ color: 0x5c422a }));
+        drawer.position.set(cx + 2.0, 0.62, cz - d / 2 + 0.92); WORLD.scene.add(drawer);
+        WORLD.drawerMesh = drawer;
+        const key = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.05, 0.1), new THREE.MeshStandardMaterial({ color: 0xe5c67a, emissive: 0x705818, emissiveIntensity: 0.7 }));
+        key.position.set(cx + 2.0, 0.88, cz - d / 2 + 0.82); key.visible = false; WORLD.scene.add(key);
+        WORLD.keyMesh = key;
+      } else {
+        // Ritual candles & talismans in House 2
+        const talisman = new THREE.Mesh(new THREE.PlaneGeometry(0.32, 0.65), new THREE.MeshBasicMaterial({ color: 0xc2a24a }));
+        talisman.position.set(cx - 2.0, 1.8, cz - d / 2 + 0.24); WORLD.scene.add(talisman);
+        [-0.3, 0, 0.3].forEach((ox) => {
+          const candle = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.26, 6), new THREE.MeshStandardMaterial({ color: 0xdccbb0 }));
+          candle.position.set(cx + ox, 0.39, cz - d / 2 + 0.9); WORLD.scene.add(candle);
+        });
+      }
+      WORLD.hidingSpots.push({ x: cx, z: cz + 0.8, label: "주택 내부에 숨기" });
+    },
+    buildWarehouse(cx, cz, w, d) {
+      const h = 4.0, wt = 0.26;
+      const mat = new THREE.MeshStandardMaterial({ map: WORLD.textures.corrugated, roughness: 0.88, metalness: 0.25 });
+      const back = new THREE.Mesh(new THREE.BoxGeometry(w, h, wt), mat); back.position.set(cx, h / 2, cz - d / 2);
+      const left = new THREE.Mesh(new THREE.BoxGeometry(wt, h, d), mat); left.position.set(cx - w / 2, h / 2, cz);
+      const right = new THREE.Mesh(new THREE.BoxGeometry(wt, h, d), mat); right.position.set(cx + w / 2, h / 2, cz);
+      const roof = new THREE.Mesh(new THREE.BoxGeometry(w + 0.8, 0.24, d + 0.8), mat); roof.position.set(cx, h + 0.12, cz);
+      WORLD.scene.add(back, left, right, roof);
+      WORLD.addCollider(cx - w / 2, cx + w / 2, cz - d / 2 - 0.25, cz - d / 2 + 0.25);
+      WORLD.addCollider(cx - w / 2 - 0.25, cx - w / 2 + 0.25, cz - d / 2, cz + d / 2);
+      WORLD.addCollider(cx + w / 2 - 0.25, cx + w / 2 + 0.25, cz - d / 2, cz + d / 2);
+
+      // Monster photo pinned inside warehouse + crates/barrels + past victims' shoes
+      const photo = new THREE.Mesh(new THREE.PlaneGeometry(1.5, 1.15), new THREE.MeshBasicMaterial({ map: WORLD.textures.photoMonster }));
+      photo.position.set(cx, 1.9, cz - d / 2 + 0.22); WORLD.scene.add(photo);
+      const crateMat = new THREE.MeshStandardMaterial({ map: WORLD.textures.wood, color: 0x4e3926 });
+      const c1 = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.9, 1.1), crateMat); c1.position.set(cx - 2.6, 0.45, cz - 1.4);
+      const c2 = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.9, 0.9), crateMat); c2.position.set(cx + 2.5, 0.45, cz - 1.2);
+      const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.42, 1.1, 10), new THREE.MeshStandardMaterial({ color: 0x4f2a22 })); barrel.position.set(cx + 2.8, 0.55, cz + 0.9);
+      const shoe1 = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.12, 0.34), new THREE.MeshStandardMaterial({ color: 0x262626 })); shoe1.position.set(cx - 0.4, 0.08, cz + 0.5);
+      const shoe2 = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.12, 0.34), new THREE.MeshStandardMaterial({ color: 0x4e2b2b })); shoe2.position.set(cx + 0.3, 0.08, cz + 0.8);
+      WORLD.scene.add(c1, c2, barrel, shoe1, shoe2);
+      WORLD.hidingSpots.push({ x: cx - 2.1, z: cz + 0.4, label: "창고 구석에 숨기" });
+    },
+    buildFacility(cx, cz) {
+      const w = 10.5, d = 7.2, h = 4.1;
+      const mat = new THREE.MeshStandardMaterial({ map: WORLD.textures.concrete, color: 0x3b3f3a, roughness: 0.96 });
+      const back = new THREE.Mesh(new THREE.BoxGeometry(w, h, 0.35), mat); back.position.set(cx, h / 2, cz - d / 2);
+      const left = new THREE.Mesh(new THREE.BoxGeometry(0.35, h, d), mat); left.position.set(cx - w / 2, h / 2, cz);
+      const right = new THREE.Mesh(new THREE.BoxGeometry(0.35, h, d), mat); right.position.set(cx + w / 2, h / 2, cz);
+      const roof = new THREE.Mesh(new THREE.BoxGeometry(w + 0.6, 0.3, d + 0.6), mat); roof.position.set(cx, h + 0.15, cz);
+      const warn = new THREE.Mesh(new THREE.PlaneGeometry(2.4, 1.1), new THREE.MeshBasicMaterial({ map: WORLD.textures.signWarning }));
+      warn.position.set(cx, 2.7, cz + d / 2 - 0.15);
+      WORLD.scene.add(back, left, right, roof, warn);
+      WORLD.addCollider(cx - w / 2, cx + w / 2, cz - d / 2 - 0.3, cz - d / 2 + 0.3);
+      WORLD.addCollider(cx - w / 2 - 0.3, cx - w / 2 + 0.3, cz - d / 2, cz + d / 2);
+      WORLD.addCollider(cx + w / 2 - 0.3, cx + w / 2 + 0.3, cz - d / 2, cz + d / 2);
+      const fLight = new THREE.PointLight(0xa33232, 0.9, 14); fLight.position.set(cx, 2.9, cz); WORLD.scene.add(fLight);
+      const doc = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.06, 0.85), new THREE.MeshStandardMaterial({ color: 0xd9d2bd }));
+      doc.position.set(cx, 0.55, cz - 1.5); WORLD.scene.add(doc);
+    },
+    buildAltar(cx, cz) {
+      const stoneMat = new THREE.MeshStandardMaterial({ map: WORLD.textures.concrete, color: 0x2e2d2c });
+      const base = new THREE.Mesh(new THREE.CylinderGeometry(2.5, 2.9, 0.45, 8), stoneMat); base.position.set(cx, 0.22, cz);
+      const table = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.95, 1.3), stoneMat); table.position.set(cx, 0.88, cz);
+      const blood = new THREE.Mesh(new THREE.CircleGeometry(1.9, 16), new THREE.MeshBasicMaterial({ color: 0x3b0909, transparent: true, opacity: 0.88 }));
+      blood.rotation.x = -Math.PI / 2; blood.position.set(cx, 0.46, cz + 0.5);
+      WORLD.scene.add(base, table, blood);
+      const altarLight = new THREE.PointLight(0xd43838, 1.9, 19); altarLight.position.set(cx, 3.3, cz + 0.5);
+      WORLD.scene.add(altarLight);
+
+      // 이형욱's body, backpack & dim dropped flashlight
+      const body = new THREE.Group(); body.position.set(cx + 0.2, 0.55, cz + 1.65); body.rotation.y = 0.5;
+      const jacket = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.24, 0.88), new THREE.MeshStandardMaterial({ color: 0x2f3b4a }));
+      const head = new THREE.Mesh(new THREE.SphereGeometry(0.19, 10, 10), new THREE.MeshStandardMaterial({ color: 0x8f7968 }));
+      head.position.set(0, 0.08, -0.58);
+      const bag = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.25, 0.34), new THREE.MeshStandardMaterial({ color: 0x3a4d3d }));
+      bag.position.set(-0.68, 0.04, 0.22);
+      body.add(jacket, head, bag); WORLD.scene.add(body);
+    },
+    buildAbandonedCar(x, z) {
+      const car = new THREE.Group(); car.position.set(x, 0, z); car.rotation.y = 0.28;
+      const bodyMat = new THREE.MeshStandardMaterial({ color: 0x343a3e, roughness: 0.72, metalness: 0.35 });
+      const hull = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.72, 4.1), bodyMat); hull.position.y = 0.68;
+      const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.68, 0.65, 2.0), bodyMat); cabin.position.set(0, 1.32, -0.15);
+      car.add(hull, cabin);
+      const hL = new THREE.SpotLight(0xffe9b5, 2.2, 34, Math.PI / 5.2, 0.6, 1.2);
+      hL.position.set(-0.6, 0.72, -2.05); hL.target.position.set(-0.6, 0.3, -18);
+      car.add(hL); car.add(hL.target);
+      WORLD.scene.add(car);
+      WORLD.addCollider(x - 1.2, x + 1.2, z - 2.3, z + 2.3);
+    },
+    buildSignpost(x, z, tex) {
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.09, 2.2, 6), new THREE.MeshStandardMaterial({ map: WORLD.textures.wood }));
+      post.position.set(x, 1.1, z);
+      const board = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.72, 0.08), new THREE.MeshStandardMaterial({ map: tex }));
+      board.position.set(x, 2.1, z);
+      WORLD.scene.add(post, board);
+    },
+    buildStoneMonument(x, z) {
+      const stone = new THREE.Mesh(new THREE.BoxGeometry(1.2, 2.1, 0.55), new THREE.MeshStandardMaterial({ map: WORLD.textures.concrete }));
+      stone.position.set(x, 1.05, z);
+      const face = new THREE.Mesh(new THREE.PlaneGeometry(1.05, 0.65), new THREE.MeshBasicMaterial({ map: WORLD.textures.signVillage }));
+      face.position.set(x, 1.35, z + 0.29);
+      WORLD.scene.add(stone, face);
+    },
+    buildJangseung(x, z) {
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.24, 2.6, 7), new THREE.MeshStandardMaterial({ map: WORLD.textures.wood }));
+      pole.position.set(x, 1.3, z);
+      const cloth = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.25, 0.28, 7), new THREE.MeshBasicMaterial({ color: 0x8f1d1d }));
+      cloth.position.set(x, 1.75, z);
+      WORLD.scene.add(pole, cloth);
+    },
+    buildStreetlight(x, z) {
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.12, 6.2, 6), new THREE.MeshStandardMaterial({ color: 0x2c302c }));
+      pole.position.set(x, 3.1, z); WORLD.scene.add(pole);
+      const light = new THREE.PointLight(0xd9e0b8, 1.35, 22); light.position.set(x, 6.0, z); WORLD.scene.add(light);
+      WORLD.streetlights.push({ light, baseIntensity: 1.35, phase: Math.random() * 10 });
+    },
+    buildRedLantern(x, z) {
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.07, 2.5, 6), new THREE.MeshStandardMaterial({ color: 0x231b15 }));
+      post.position.set(x, 1.25, z);
+      const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.18, 8, 8), new THREE.MeshBasicMaterial({ color: 0xd93838 }));
+      bulb.position.set(x, 2.55, z);
+      const light = new THREE.PointLight(0xc92c2c, 1.15, 13); light.position.set(x, 2.55, z);
+      WORLD.scene.add(post, bulb, light);
+      WORLD.lanterns.push({ light, baseIntensity: 1.15, phase: Math.random() * 6 });
+    },
+    buildEscapeBeacon(x, z) {
+      const mesh = new THREE.Mesh(new THREE.ConeGeometry(0.28, 0.85, 6), new THREE.MeshBasicMaterial({ color: 0x56e38f }));
+      mesh.rotation.x = Math.PI / 2; mesh.position.set(x, 1.85, z); mesh.visible = false;
+      const light = new THREE.PointLight(0x56e38f, 0, 12); light.position.set(x, 1.85, z);
+      WORLD.scene.add(mesh, light);
+      WORLD.escapeBeacons.push({ mesh, light });
+    },
+    buildRoadFlare(x, z) {
+      const mesh = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.24, 6), new THREE.MeshBasicMaterial({ color: 0xff3b2f }));
+      mesh.position.set(x, 0.12, z); mesh.rotation.z = Math.PI / 2.2; mesh.visible = false;
+      WORLD.scene.add(mesh);
+      WORLD.escapeFlares.push({ mesh });
+    },
+    buildPowerLines() {
+      const wireMat = new THREE.LineBasicMaterial({ color: 0x161816 });
+      const poles = [[-4.5, 36], [4.5, -52], [-4.5, -80]];
+      for (let i = 0; i < poles.length - 1; i++) {
+        const [x1, z1] = poles[i], [x2, z2] = poles[i + 1];
+        const pts = [];
+        for (let t = 0; t <= 8; t++) {
+          const k = t / 8;
+          pts.push(new THREE.Vector3(x1 + (x2 - x1) * k, 5.8 - Math.sin(k * Math.PI) * 1.1, z1 + (z2 - z1) * k));
+        }
+        WORLD.scene.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), wireMat));
+      }
+    },
+    buildVillageProps() {
+      const woodMat = new THREE.MeshStandardMaterial({ map: WORLD.textures.wood });
+      const pile = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.7, 0.8), woodMat); pile.position.set(-5.8, 0.35, -53);
+      const cart = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.4, 1.8), woodMat); cart.position.set(6.0, 0.32, -68);
+      WORLD.scene.add(pile, cart);
+    },
+    buildFallenBranches() {
+      const mat = new THREE.MeshStandardMaterial({ map: WORLD.textures.bark });
+      for (let z = 14; z >= -32; z -= 9) {
+        const log = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.18, 2.2, 6), mat);
+        log.position.set(WORLD.getRoadCenterX(z) + (z % 2 === 0 ? -2.2 : 2.3), 0.14, z);
+        log.rotation.z = Math.PI / 2; log.rotation.y = Math.random() * 0.8;
+        WORLD.scene.add(log);
+      }
+    },
+    buildBush(x, z) {
+      const bush = new THREE.Mesh(new THREE.DodecahedronGeometry(1.05, 0), new THREE.MeshStandardMaterial({ color: 0x162417, roughness: 1 }));
+      bush.position.set(x, 0.72, z); bush.scale.set(1.2, 0.9, 1.2);
+      WORLD.scene.add(bush);
+      WORLD.hidingSpots.push({ x, z, label: "수풀에 숨기" });
+    },
+    buildForestTrees() {
+      const trunkMat = new THREE.MeshStandardMaterial({ map: WORLD.textures.bark, color: 0x1f1914 });
+      const leafMat = new THREE.MeshStandardMaterial({ color: 0x0f1c11, roughness: 1 });
+      for (let i = 0; i < 190; i++) {
+        const z = 54 - Math.random() * 304;
+        const rx = WORLD.getRoadCenterX(z);
+        const side = Math.random() > 0.5 ? 1 : -1;
+        const minClear = (z < -42 && z > -98) ? 14.5 : (z < -160 && z > -186 ? 9.5 : 4.2);
+        const x = rx + side * (minClear + Math.random() * 26);
+        const h = 5.5 + Math.random() * 5.2;
+        const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.34, h, 6), trunkMat);
+        trunk.position.set(x, h / 2, z);
+        const crown = new THREE.Mesh(new THREE.ConeGeometry(2.1 + Math.random() * 1.1, 4.8 + Math.random() * 2.0, 6), leafMat);
+        crown.position.set(x, h + 1.4, z);
+        WORLD.scene.add(trunk, crown);
+      }
+    }
+  };
+
+  /* ==========================================================================
+   * 8. NPC (Detailed Villagers + Panic/Flee/Devour Chase AI)
+   * ========================================================================== */
+  const NPC = {
+    list: [],
+    shoutCooldown: 0,
+    buildAll() {
+      const createVillager = (name, x, z, isElder) => {
+        const g = new THREE.Group(); g.position.set(x, 0, z);
+        const bootMat = new THREE.MeshStandardMaterial({ color: 0x171717 });
+        const clothMat = new THREE.MeshStandardMaterial({ color: isElder ? 0x2c302c : 0x3b352d });
+        const skinMat = new THREE.MeshStandardMaterial({ color: 0x9b836f });
+        const legL = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.78, 0.18), bootMat); legL.position.set(-0.14, 0.39, 0);
+        const legR = legL.clone(); legR.position.x = 0.14;
+        const torso = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.72, 0.28), clothMat); torso.position.set(0, 1.12, 0);
+        const head = new THREE.Mesh(new THREE.SphereGeometry(0.19, 10, 10), skinMat); head.position.set(0, 1.66, 0);
+        const eyeL = new THREE.Mesh(new THREE.SphereGeometry(0.025, 6, 6), new THREE.MeshBasicMaterial({ color: 0x050505 })); eyeL.position.set(-0.06, 1.69, 0.16);
+        const eyeR = eyeL.clone(); eyeR.position.x = 0.06;
+        const armL = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.62, 0.14), clothMat); armL.position.set(-0.34, 1.08, 0);
+        const armR = armL.clone(); armR.position.x = 0.34;
+        g.add(legL, legR, torso, head, eyeL, eyeR, armL, armR);
+        if (isElder) {
+          const hat = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.26, 0.14, 8), new THREE.MeshStandardMaterial({ color: 0x1b1a18 }));
+          hat.position.set(0, 1.84, 0); g.add(hat);
+          const cane = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 1.05, 6), new THREE.MeshStandardMaterial({ color: 0x453120 }));
+          cane.position.set(0.42, 0.52, 0.18); g.add(cane);
+        } else {
+          const scarf = new THREE.Mesh(new THREE.TorusGeometry(0.16, 0.045, 6, 10), new THREE.MeshStandardMaterial({ color: 0x5d2828 }));
+          scarf.rotation.x = Math.PI / 2; scarf.position.set(0, 1.48, 0); g.add(scarf);
+        }
+        WORLD.scene.add(g);
+        this.list.push({ name, mesh: g, head, isElder, state: "idle", phase: Math.random() * 6, dead: false });
+      };
+      createVillager("마을 이장", -4.2, -59, true);
+      createVillager("주민 박씨", 4.6, -75, false);
+    },
+    update(dt) {
+      this.shoutCooldown = Math.max(0, this.shoutCooldown - dt);
+      const shouts = ["도망치지 마!", "어디를 가려는 거냐!", "그냥 제물이 되어라!", "어차피 못 빠져나가!"];
+      for (const npc of this.list) {
+        if (npc.dead) continue;
+        // Breathing animation
+        npc.mesh.scale.y = 1 + Math.sin(GAME_STATE.time * 2.1 + npc.phase) * 0.015;
+        // Head tracking
+        const dx = PLAYER.position.x - npc.mesh.position.x;
+        const dz = PLAYER.position.z - npc.mesh.position.z;
+        const distP = Math.hypot(dx, dz);
+        if (distP < 18) npc.mesh.rotation.y = Math.atan2(dx, dz);
+
+        if (GAME_STATE.chaseActive) {
+          const distC = ENEMY_AI.mesh.position.distanceTo(npc.mesh.position);
+          if (distP < 22 && this.shoutCooldown <= 0) {
+            UI.showShout(npc.name + ': "' + shouts[Math.floor(Math.random() * shouts.length)] + '"');
+            this.shoutCooldown = 4.6;
+          }
+          // Villager flees in panic when creature or player approaches
+          if (!npc.isElder && (distC < 16 || distP < 9)) {
+            const awayX = npc.mesh.position.x - ENEMY_AI.mesh.position.x;
+            const awayZ = npc.mesh.position.z - ENEMY_AI.mesh.position.z;
+            const len = Math.hypot(awayX, awayZ) || 1;
+            npc.mesh.position.x += (awayX / len) * 3.8 * dt;
+            npc.mesh.position.z += (awayZ / len) * 3.8 * dt;
+            npc.mesh.rotation.y = Math.atan2(awayX, awayZ);
+          }
+          // Elder can be caught & devoured by the creature
+          if (npc.isElder && distC < 2.8) {
+            npc.dead = true;
+            npc.mesh.rotation.x = -Math.PI / 2;
+            npc.mesh.position.y = 0.22;
+            const stain = new THREE.Mesh(
+              new THREE.CircleGeometry(1.15, 12),
+              new THREE.MeshBasicMaterial({ color: 0x3b0808, transparent: true, opacity: 0.85 })
+            );
+            stain.rotation.x = -Math.PI / 2;
+            stain.position.set(npc.mesh.position.x, 0.03, npc.mesh.position.z);
+            WORLD.scene.add(stain);
+            AUDIO.playCreatureCall(1.2);
+            VFX.glitch(0.42);
+            UI.showShout("이장의 비명이 어둠 속으로 끊겼다...");
+          }
+        }
+      }
+    }
+  };
+
+  /* ==========================================================================
+   * 9. ENEMY AI — High-Detail Country Road Creature (~4.6m) & 3s Tree-Peek
+   * ========================================================================== */
+  const ENEMY_AI = {
+    mesh: null,
+    headGroup: null,
+    armL: null,
+    armR: null,
+    peekTimer: 0,
+    build() {
+      const g = new THREE.Group();
+      const skinMat = new THREE.MeshStandardMaterial({
+        map: WORLD.textures.creatureSkin,
+        color: 0x8d867a,
+        roughness: 0.92
+      });
+      const darkVoid = new THREE.MeshBasicMaterial({ color: 0x050505 });
+      const eyeMat = new THREE.MeshBasicMaterial({ color: 0xcfe0d2 });
+
+      // Hunched emaciated torso with protruding spine & rib ridges
+      const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.19, 1.55, 8), skinMat);
+      torso.position.set(0, 2.75, 0); torso.rotation.x = 0.36; g.add(torso);
+      for (let i = 0; i < 6; i++) {
+        const rib = new THREE.Mesh(new THREE.TorusGeometry(0.25 - i * 0.015, 0.035, 5, 10, Math.PI * 1.15), skinMat);
+        rib.position.set(0, 3.2 - i * 0.18, 0.12 - i * 0.03);
+        rib.rotation.x = Math.PI / 2 + 0.3;
+        rib.rotation.z = -Math.PI * 0.08;
+        g.add(rib);
+      }
+      for (let i = 0; i < 5; i++) {
+        const spine = new THREE.Mesh(new THREE.SphereGeometry(0.06, 6, 6), skinMat);
+        spine.position.set(0, 3.25 - i * 0.22, -0.26 + i * 0.04);
+        g.add(spine);
+      }
+
+      // Asymmetrical twisted shoulders
+      const shL = new THREE.Mesh(new THREE.SphereGeometry(0.18, 8, 8), skinMat); shL.position.set(-0.46, 3.45, 0.22);
+      const shR = new THREE.Mesh(new THREE.SphereGeometry(0.17, 8, 8), skinMat); shR.position.set(0.42, 3.30, 0.14);
+      g.add(shL, shR);
+
+      // Elongated gaunt head with sunken eyes & wide gaping jaw
+      const headGroup = new THREE.Group(); headGroup.position.set(0, 3.72, 0.42);
+      const skull = new THREE.Mesh(new THREE.SphereGeometry(0.26, 12, 12), skinMat);
+      skull.scale.set(0.82, 1.32, 0.94); headGroup.add(skull);
+      const sockL = new THREE.Mesh(new THREE.SphereGeometry(0.065, 8, 8), darkVoid); sockL.position.set(-0.1, 0.06, 0.22);
+      const sockR = sockL.clone(); sockR.position.x = 0.1;
+      const pinL = new THREE.Mesh(new THREE.SphereGeometry(0.014, 6, 6), eyeMat); pinL.position.set(-0.1, 0.06, 0.28);
+      const pinR = pinL.clone(); pinR.position.x = 0.1;
+      const jaw = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.24, 0.16), darkVoid); jaw.position.set(0, -0.17, 0.19);
+      for (let t = -0.07; t <= 0.07; t += 0.046) {
+        const tooth = new THREE.Mesh(new THREE.ConeGeometry(0.016, 0.055, 4), new THREE.MeshBasicMaterial({ color: 0xc2bba8 }));
+        tooth.position.set(t, -0.09, 0.26); tooth.rotation.x = Math.PI;
+        headGroup.add(tooth);
+      }
+      headGroup.add(sockL, sockR, pinL, pinR, jaw);
+      g.add(headGroup);
+      this.headGroup = headGroup;
+
+      // Impossibly long multi-jointed arms with splayed claws
+      const buildArm = (side) => {
+        const arm = new THREE.Group(); arm.position.set(side * 0.46, 3.38, 0.18);
+        const upper = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.055, 1.55, 7), skinMat);
+        upper.position.set(side * 0.12, -0.75, 0.05); upper.rotation.z = side * -0.14;
+        const elbow = new THREE.Mesh(new THREE.SphereGeometry(0.07, 6, 6), skinMat); elbow.position.set(side * 0.22, -1.5, 0.1);
+        const lower = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.036, 1.65, 7), skinMat);
+        lower.position.set(side * 0.28, -2.3, 0.28); lower.rotation.x = -0.22;
+        arm.add(upper, elbow, lower);
+        for (let f = -1; f <= 1; f++) {
+          const claw = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.004, 0.46, 5), skinMat);
+          claw.position.set(side * 0.28 + f * 0.08, -3.22, 0.46); claw.rotation.x = -0.35;
+          arm.add(claw);
+        }
+        return arm;
+      };
+      this.armL = buildArm(-1);
+      this.armR = buildArm(1);
+      g.add(this.armL, this.armR);
+
+      // Backward-angled spindly legs
+      [-0.22, 0.22].forEach((ox) => {
+        const thigh = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.06, 1.15, 7), skinMat);
+        thigh.position.set(ox, 1.55, -0.05); thigh.rotation.x = -0.26;
+        const calf = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.045, 1.25, 7), skinMat);
+        calf.position.set(ox, 0.55, -0.18); calf.rotation.x = 0.22;
+        g.add(thigh, calf);
+      });
+
+      g.position.set(0, 0, -280);
+      g.visible = false;
+      WORLD.scene.add(g);
+      this.mesh = g;
+    },
+    triggerSilhouetteSighting() {
+      GAME_STATE.flags.sawSilhouette = true;
+      this.peekTimer = 3.0; // EXACTLY 3.0 seconds peeking behind thick pine tree
+      this.mesh.visible = true;
+      this.mesh.position.set(WORLD.peekTreePos.x + 1.05, 0, WORLD.peekTreePos.z - 0.55);
+      this.mesh.lookAt(PLAYER.position.x, 0, PLAYER.position.z);
+      AUDIO.playTwigSnap();
+      AUDIO.playCreatureCall(0.65);
+      VFX.glitch(0.28);
+      UI.showToast("숲길 나무 뒤에서... 무언가가 3초 동안 이쪽을 지켜보았다.");
+    },
+    getDistanceToPlayer() {
+      return this.mesh.position.distanceTo(PLAYER.position);
+    },
+    update(dt) {
+      if (!this.mesh) return;
+      // Breathing heave & jerky neck twitch
+      const twitch = Math.sin(GAME_STATE.time * 13.5) > 0.94 ? (Math.random() - 0.5) * 0.28 : 0;
+      this.headGroup.rotation.z = Math.sin(GAME_STATE.time * 2.1) * 0.14 + twitch;
+      this.armL.rotation.x = Math.sin(GAME_STATE.time * 3.2) * 0.18;
+      this.armR.rotation.x = -Math.sin(GAME_STATE.time * 3.2) * 0.18;
+
+      if (this.peekTimer > 0) {
+        this.peekTimer -= dt;
+        this.mesh.lookAt(PLAYER.position.x, 0, PLAYER.position.z);
+        if (this.peekTimer <= 0) {
+          this.mesh.visible = false;
+          VFX.glitch(0.16);
+        }
+        return;
+      }
+      if (!GAME_STATE.chaseActive) return;
+
+      this.mesh.visible = true;
+      const dist = this.getDistanceToPlayer();
+      const speed = GAME_STATE.isHiding ? CONFIG.CREATURE_PATROL_SPEED : CONFIG.CREATURE_CHASE_SPEED;
+      const targetX = GAME_STATE.isHiding ? WORLD.getRoadCenterX(PLAYER.position.z) + Math.sin(GAME_STATE.time) * 6 : PLAYER.position.x;
+      const targetZ = GAME_STATE.isHiding ? PLAYER.position.z - 12 : PLAYER.position.z;
+      const dx = targetX - this.mesh.position.x;
+      const dz = targetZ - this.mesh.position.z;
+      const len = Math.hypot(dx, dz) || 1;
+      this.mesh.position.x += (dx / len) * speed * dt;
+      this.mesh.position.z += (dz / len) * speed * dt;
+      this.mesh.position.y = Math.abs(Math.sin(GAME_STATE.time * 6.5)) * 0.16;
+      this.mesh.lookAt(targetX, 0, targetZ);
+
+      if (!GAME_STATE.isHiding && dist < CONFIG.CREATURE_CATCH_DIST) {
+        ENDING.showBad();
+      }
+    }
+  };
+
+  /* ==========================================================================
+   * 10. INTERACTION & STORY / CHAPTER / ITEMS / CHECKPOINT
+   * ========================================================================== */
+  const STORY = {
+    chapters: {
+      1: { title: "CHAPTER 1 — 시골 진입 도로", obj: "버려진 차량 근처에서 이형욱의 가방을 찾아보세요." },
+      2: { title: "CHAPTER 2 — 긴 숲길 1", obj: "어두운 숲길을 따라 안의면 마을로 이동하세요." },
+      3: { title: "CHAPTER 3 — 안의면 외딴 마을", obj: "주민과 대화하고 집 안의 사진·서랍(탈출 열쇠)·창고를 조사하세요." },
+      4: { title: "CHAPTER 4 — 버려진 시설", obj: "숲길 2를 지나 폐시설 내부의 제물 기록을 찾으세요." },
+      5: { title: "CHAPTER 5 — 깊은 숲길과 제단", obj: "붉은 등을 따라 제단까지 이동해 이형욱을 찾으세요." },
+      6: { title: "CHAPTER 6 — 도주 (탈출하라)", obj: "녹색 유도등과 나침반을 따라 입구 탈출 게이트(z=55)로 달리세요!" }
+    },
+    addClue(title, detail) {
+      if (GAME_STATE.clues.some((c) => c.title === title)) return;
+      GAME_STATE.clues.push({ title, detail });
+      AUDIO.playClueChime();
+      UI.showToast("단서 획득: " + title);
+    }
+  };
+
+  const CHAPTER = {
+    advance(num, cpX, cpZ) {
+      GAME_STATE.chapter = num;
+      CHECKPOINT.save(num, cpX, cpZ, GAME_STATE.chaseActive);
+      UI.updateHUD();
+      UI.showToast(STORY.chapters[num].title);
+    }
+  };
+
+  const CHECKPOINT = {
+    save(chapter, x, z, chaseActive) {
+      GAME_STATE.checkpoint = { chapter, x, z, yaw: PLAYER.yaw, chaseActive };
+    },
+    restore() {
+      const cp = GAME_STATE.checkpoint;
+      GAME_STATE.chapter = cp.chapter;
+      GAME_STATE.chaseActive = cp.chaseActive;
+      GAME_STATE.isHiding = false;
+      GAME_STATE.stamina = 100;
+      GAME_STATE.battery = Math.max(GAME_STATE.battery, 55);
+      PLAYER.position.set(cp.x, CONFIG.PLAYER_HEIGHT, cp.z);
+      PLAYER.yaw = cp.yaw;
+      PLAYER.pitch = 0;
+      if (cp.chaseActive) ENEMY_AI.mesh.position.set(0, 0, cp.z - 22);
+      GAME_STATE.mode = "playing";
+      document.getElementById("ending-screen").classList.add("hidden");
+      document.getElementById("pause-screen").classList.add("hidden");
+      document.getElementById("hud").style.display = "block";
+      INPUT.requestPointerLockSafe();
+    }
+  };
+
+  const ITEMS = {
+    toggleFlashlight() {
+      if (GAME_STATE.battery <= 0) { UI.showToast("손전등 배터리가 부족합니다."); return; }
+      GAME_STATE.flashlightOn = !GAME_STATE.flashlightOn;
+      AUDIO.playClick();
+    }
+  };
+
+  const INTERACTION = {
+    current: null,
+    getInteractables() {
+      const items = [
+        { x: 2.1, z: 37, r: 3.0, label: "[E] 이형욱의 가방 조사", run: () => {
+          GAME_STATE.flags.foundBag = true;
+          STORY.addClue("이형욱의 가방", "이형욱의 메모: '안의면 국도 너머 숲길에 이상한 존재가 있다. 마을까지 가본다.'");
+        }},
+        { x: -4.2, z: -59, r: 3.2, label: "[E] 마을 이장과 대화", run: () => {
+          GAME_STATE.flags.talkedHeadman = true;
+          UI.showDialogue("마을 이장", "형욱이? 아... 그 친구는 밤중에 숲으로 갔네. 외지인은 해가 지면 얼른 떠나야 해. ...아니, 이제는 늦었을지도 모르지.");
+          STORY.addClue("이장의 경고", "이장은 이형욱의 실종을 이미 알고 있는 듯 불길한 말을 남겼다.");
+        }},
+        { x: 4.6, z: -75, r: 3.2, label: "[E] 주민 박씨와 대화", run: () => {
+          GAME_STATE.flags.talkedVillager = true;
+          UI.showDialogue("주민 박씨", "제단은 마을 뒤 폐시설 너머에 있어. 우리가 매년 그분께 드리지 않으면 마을이 끝나... 네 친구도 이미 갔어.");
+          STORY.addClue("주민의 증언", "마을 사람들이 외부 여행객을 숲속 괴물에게 제물로 바친다는 사실을 알아냈다.");
+        }},
+        { x: -10, z: -60.8, r: 2.8, label: "[E] 괴물 목격 사진 조사", run: () => {
+          GAME_STATE.flags.foundPhotoMonster = true;
+          STORY.addClue("국도 목격 사진 (1997)", "전조등에 비친 비정상적으로 긴 팔다리의 괴물이 국도를 가로지르는 블랙박스 사진.");
+        }},
+        { x: -8.0, z: -60.1, r: 2.6, label: GAME_STATE.hasEscapeKey ? "[E] 빈 서랍" : "[E] 서랍 열기 (탈출문 열쇠)", run: () => {
+          if (!GAME_STATE.drawerOpened) {
+            GAME_STATE.drawerOpened = true;
+            if (WORLD.drawerMesh) WORLD.drawerMesh.position.z += 0.35;
+            if (WORLD.keyMesh) WORLD.keyMesh.visible = true;
+            AUDIO.playClick();
+            UI.showToast("서랍이 열렸습니다. 다시 [E]를 눌러 열쇠를 챙기세요.");
+          } else if (!GAME_STATE.hasEscapeKey) {
+            GAME_STATE.hasEscapeKey = true;
+            if (WORLD.keyMesh) WORLD.keyMesh.visible = false;
+            STORY.addClue("탈출 게이트 열쇠", "시골 진입 도로(z=55)의 잠긴 철문을 열 수 있는 낡은 철제 열쇠를 획득했다.");
+            UI.updateHUD();
+          }
+        }},
+        { x: 10, z: -78.8, r: 2.8, label: "[E] 마을회관 단체 사진 조사", run: () => {
+          GAME_STATE.flags.foundPhotoElders = true;
+          STORY.addClue("안의면 마을회관 사진", "붉은 벽돌 건물 앞에서 무표정하게 서 있는 마을 원로들. 뒷면에 '제물 순번'이 적혀 있다.");
+        }},
+        { x: -10.5, z: -93.1, r: 3.0, label: "[E] 창고 괴물 기록 조사", run: () => {
+          GAME_STATE.flags.foundWarehouseMemo = true;
+          STORY.addClue("창고의 희생자 유품", "낡은 신발들과 함께 지난 10년간 실종된 여행객들의 명단이 적힌 수첩이 놓여 있다.");
+        }},
+        { x: WORLD.getRoadCenterX(-130) + 1.5, z: -130, r: 2.8, label: "[E] 손전등 배터리 줍기", run: () => {
+          if (!GAME_STATE.flags.foundBattery) {
+            GAME_STATE.flags.foundBattery = true;
+            GAME_STATE.battery = 100;
+            AUDIO.playClick();
+            UI.showToast("손전등 배터리가 100% 충전되었습니다.");
+          }
+        }},
+        { x: 0, z: -173.5, r: 3.2, label: "[E] 폐시설 제물 보고서 조사", run: () => {
+          GAME_STATE.flags.foundFacilityDoc = true;
+          STORY.addClue("제물 의식 보고서", "보고서 마지막 줄: '1998.10.24 이형욱 — 숲속 제단 봉헌 완료.'");
+        }},
+        { x: 0.2, z: -240.3, r: 3.8, label: "[E] 이형욱의 사체 확인", run: () => {
+          if (GAME_STATE.flags.foundAltarBody) return;
+          GAME_STATE.flags.foundAltarBody = true;
+          STORY.addClue("숲속 제단의 이형욱", "차갑게 식은 친구 이형욱을 발견했다. 그 순간 숲에서 괴물의 울음소리가 터져 나왔다!");
+          GAME_STATE.chaseActive = true;
+          ENEMY_AI.mesh.position.set(0, 0, -252);
+          ENEMY_AI.mesh.visible = true;
+          CHAPTER.advance(6, 0, -234);
+          AUDIO.playCreatureCall(1.3);
+          VFX.glitch(0.5);
+          UI.showDialogue("긴급 상황", "괴물이 나타났다! 마을 집 1 서랍의 열쇠를 챙겨 녹색 유도등과 나침반을 따라 탈출 게이트(z=55)로 달려라!");
+        }},
+        { x: 0, z: CONFIG.EXIT_GATE_Z, r: 4.2, label: GAME_STATE.hasEscapeKey ? "[E] 탈출 게이트 열기" : "[E] 잠긴 탈출 게이트 (열쇠 필요)", run: () => {
+          if (!GAME_STATE.chaseActive) {
+            UI.showToast("아직 이형욱을 찾지 못했습니다. 숲길을 따라 안의면으로 들어가세요.");
+          } else if (!GAME_STATE.hasEscapeKey) {
+            UI.showToast("열쇠가 필요합니다! 안의면 마을 집 1 서랍에서 열쇠를 찾으세요.");
+          } else {
+            ENDING.showEscape();
+          }
+        }}
+      ];
+      for (const h of WORLD.hidingSpots) {
+        items.push({ x: h.x, z: h.z, r: 2.3, label: GAME_STATE.isHiding ? "[E] 은신 해제" : "[E] " + h.label, run: () => {
+          GAME_STATE.isHiding = !GAME_STATE.isHiding;
+          AUDIO.playClick();
+          UI.showToast(GAME_STATE.isHiding ? "숨을 죽이고 어둠 속에 숨었습니다." : "은신에서 벗어났습니다.");
+        }});
+      }
+      return items;
+    },
+    update() {
+      const prompt = document.getElementById("interact-prompt");
+      this.current = null;
+      let bestDist = Infinity;
+      for (const it of this.getInteractables()) {
+        const d = Math.hypot(PLAYER.position.x - it.x, PLAYER.position.z - it.z);
+        if (d <= it.r && d < bestDist) { bestDist = d; this.current = it; }
+      }
+      if (this.current && !GAME_STATE.dialogueOpen) {
+        prompt.style.display = "block";
+        prompt.textContent = this.current.label;
+      } else {
+        prompt.style.display = "none";
+      }
+    },
+    trigger() {
+      if (this.current) this.current.run();
+    }
+  };
+
+  /* ==========================================================================
+   * 11. ENDING, AUDIO, VFX, UI, PAUSE & GAME LOOP
+   * ========================================================================== */
+  const ENDING = {
+    showBad() {
+      GAME_STATE.mode = "ending";
+      INPUT.exitPointerLockSafe();
+      AUDIO.playCreatureCall(1.4);
+      document.getElementById("hud").style.display = "none";
+      document.getElementById("ending-badge").textContent = "BAD ENDING // SACRIFICE RECORD";
+      document.getElementById("ending-title").textContent = "다음 제물이 되었다";
+      document.getElementById("ending-desc").textContent = "괴물의 긴 손톱이 당신을 붙잡았다. 어둠 속에서 마을 주민들이 모여들고, 다음 의식의 노래가 시작되었다...";
+      document.getElementById("ending-screen").classList.remove("hidden");
+    },
+    showEscape() {
+      GAME_STATE.mode = "ending";
+      INPUT.exitPointerLockSafe();
+      AUDIO.playClueChime();
+      document.getElementById("hud").style.display = "none";
+      document.getElementById("ending-badge").textContent = "ESCAPE ENDING // SURVIVED";
+      document.getElementById("ending-title").textContent = "안의면을 탈출했다";
+      document.getElementById("ending-desc").textContent = "녹슨 철문을 열고 끝없이 이어지는 국도 너머로 달아났다. 백미러 속 어두운 숲길 끝에서, 무언가가 아직 이쪽을 바라보고 있었다. 이형욱과 안의면의 비밀은 끝내 세상에 알려지지 않았다.";
+      document.getElementById("ending-screen").classList.remove("hidden");
+    }
+  };
+
+  const AUDIO = {
+    ctx: null,
+    init() {
+      try { this.ctx = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) {}
+    },
+    playTone(freq, dur, type = "sine", vol = 0.08, endFreq = null) {
+      if (!this.ctx) return;
+      try {
+        const osc = this.ctx.createOscillator();
+        const gain = this.ctx.createGain();
+        osc.type = type; osc.frequency.setValueAtTime(freq, this.ctx.currentTime);
+        if (endFreq) osc.frequency.exponentialRampToValueAtTime(endFreq, this.ctx.currentTime + dur);
+        gain.gain.setValueAtTime(vol, this.ctx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.001, this.ctx.currentTime + dur);
+        osc.connect(gain); gain.connect(this.ctx.destination);
+        osc.start(); osc.stop(this.ctx.currentTime + dur);
+      } catch (e) {}
+    },
+    playClick() { this.playTone(420, 0.05, "square", 0.04, 180); },
+    playClueChime() { this.playTone(520, 0.25, "sine", 0.06, 680); },
+    playFootstep(sprint) { this.playTone(sprint ? 115 : 85, 0.07, "triangle", sprint ? 0.07 : 0.04, 42); },
+    playTwigSnap() { this.playTone(900, 0.09, "sawtooth", 0.08, 120); },
+    playCreatureCall(mult = 1) {
+      this.playTone(130 * mult, 1.1, "sawtooth", 0.14, 52);
+      setTimeout(() => this.playTone(190 * mult, 0.7, "triangle", 0.09, 68), 180);
+    }
+  };
+
+  const VFX = {
+    glitchTimer: 0,
+    glitch(dur = 0.25) {
+      this.glitchTimer = dur;
+      document.getElementById("vhs-glitch-flash").style.opacity = "0.85";
+    },
+    update(dt) {
+      if (this.glitchTimer > 0) {
+        this.glitchTimer -= dt;
+        if (this.glitchTimer <= 0) document.getElementById("vhs-glitch-flash").style.opacity = "0";
+      }
+      const vig = document.getElementById("vhs-vignette");
+      vig.classList.toggle("chase", GAME_STATE.chaseActive);
+      vig.classList.toggle("hiding", GAME_STATE.isHiding);
+    }
+  };
+
+  const UI = {
+    shoutTimer: 0,
+    showToast(msg) {
+      const el = document.getElementById("toast");
+      el.textContent = msg; el.style.display = "block";
+      GAME_STATE.toastTimer = 4.2;
+    },
+    showShout(msg) {
+      const el = document.getElementById("npc-shout");
+      el.textContent = msg; el.style.display = "block";
+      this.shoutTimer = 3.2;
+    },
+    showDialogue(speaker, text) {
+      GAME_STATE.dialogueOpen = true;
+      document.getElementById("dialogue-speaker").textContent = speaker;
+      document.getElementById("dialogue-text").textContent = text;
+      document.getElementById("dialogue-box").style.display = "block";
+    },
+    hideDialogue() {
+      GAME_STATE.dialogueOpen = false;
+      document.getElementById("dialogue-box").style.display = "none";
+    },
+    toggleJournal() {
+      const modal = document.getElementById("journal-screen");
+      if (GAME_STATE.mode === "playing") {
+        GAME_STATE.mode = "journal";
+        INPUT.exitPointerLockSafe();
+        document.getElementById("journal-objective").textContent = STORY.chapters[GAME_STATE.chapter].obj;
+        const list = document.getElementById("journal-list");
+        list.innerHTML = GAME_STATE.clues.length
+          ? GAME_STATE.clues.map((c) => `<div class="clue-item"><strong>${c.title}</strong><span>${c.detail}</span></div>`).join("")
+          : `<div class="clue-item"><span>아직 수집한 단서가 없습니다.</span></div>`;
+        modal.classList.remove("hidden");
+      } else if (GAME_STATE.mode === "journal") {
+        GAME_STATE.mode = "playing";
+        modal.classList.add("hidden");
+        INPUT.requestPointerLockSafe();
+      }
+    },
+    updateHUD() {
+      const ch = STORY.chapters[GAME_STATE.chapter];
+      document.getElementById("hud-chapter").textContent = ch.title;
+      document.getElementById("hud-objective").textContent = ch.obj;
+      const batEl = document.getElementById("bar-battery");
+      batEl.style.width = `${Math.round(GAME_STATE.battery)}%`;
+      batEl.classList.toggle("low", GAME_STATE.battery < 25);
+      const stamEl = document.getElementById("bar-stamina");
+      stamEl.style.width = `${Math.round(GAME_STATE.stamina)}%`;
+      stamEl.classList.toggle("low", GAME_STATE.stamina < 25);
+      const keyBadge = document.getElementById("hud-key-badge");
+      keyBadge.textContent = GAME_STATE.hasEscapeKey ? "🗝 탈출문 열쇠: 보유" : "🗝 탈출문 열쇠: 미보유";
+      keyBadge.classList.toggle("has-key", GAME_STATE.hasEscapeKey);
+      document.getElementById("hud-status").textContent = GAME_STATE.isHiding ? "[은신 중]" : (GAME_STATE.chaseActive ? "[추격 중!]" : "");
+
+      // Zone location text
+      const z = PLAYER.position.z;
+      const loc = z > 20 ? "안의면 시골 진입 도로" : (z > -42 ? "긴 숲길 1" : (z > -105 ? "안의면 외딴 마을" : (z > -155 ? "긴 숲길 2" : (z > -195 ? "버려진 시설" : (z > -235 ? "깊은 숲길 3" : "숲속 제단")))));
+      document.getElementById("hud-location").textContent = loc;
+
+      // Diegetic escape compass during chase
+      const escHud = document.getElementById("escape-hud");
+      if (GAME_STATE.chaseActive) {
+        escHud.style.display = "flex";
+        const dist = Math.max(0, Math.round(CONFIG.EXIT_GATE_Z - PLAYER.position.z));
+        document.getElementById("escape-dist").textContent = `탈출 게이트: ${dist}m`;
+        document.getElementById("escape-key-hint").textContent = GAME_STATE.hasEscapeKey ? "열쇠 보유 완료 — 게이트로 직진!" : "열쇠 필요: 마을 집 1 서랍";
+        const angleToGate = Math.atan2(-PLAYER.position.x, CONFIG.EXIT_GATE_Z - PLAYER.position.z);
+        const rel = angleToGate - PLAYER.yaw + Math.PI;
+        document.getElementById("escape-arrow").style.transform = `rotate(${-rel}rad)`;
+      } else {
+        escHud.style.display = "none";
+      }
+    }
+  };
+
+  const PAUSE = {
+    open() {
+      GAME_STATE.mode = "paused";
+      INPUT.exitPointerLockSafe();
+      document.getElementById("pause-screen").classList.remove("hidden");
+    },
+    resume() {
+      GAME_STATE.mode = "playing";
+      document.getElementById("pause-screen").classList.add("hidden");
+      INPUT.requestPointerLockSafe();
+    }
+  };
+
+  /* ==========================================================================
+   * 12. GAME LOOP
+   * ========================================================================== */
+  let lastTime = performance.now();
+  function update(dt) {
+    GAME_STATE.time += dt;
+    if (GAME_STATE.toastTimer > 0) {
+      GAME_STATE.toastTimer -= dt;
+      if (GAME_STATE.toastTimer <= 0) document.getElementById("toast").style.display = "none";
+    }
+    if (UI.shoutTimer > 0) {
+      UI.shoutTimer -= dt;
+      if (UI.shoutTimer <= 0) document.getElementById("npc-shout").style.display = "none";
+    }
+    if (GAME_STATE.flashlightOn) GAME_STATE.battery = Math.max(0, GAME_STATE.battery - CONFIG.BATTERY_DRAIN * dt);
+    else GAME_STATE.battery = Math.min(100, GAME_STATE.battery + CONFIG.BATTERY_RECHARGE * dt);
+
+    PLAYER.update(dt);
+    CAMERA.update();
+    WORLD.updateLights();
+    NPC.update(dt);
+    ENEMY_AI.update(dt);
+    INTERACTION.update();
+    VFX.update(dt);
+    UI.updateHUD();
+  }
+
+  function draw() {
+    WORLD.renderer.render(WORLD.scene, CAMERA.cam);
+  }
+
+  function loop(now) {
+    const dt = Math.min(0.05, (now - lastTime) / 1000);
+    lastTime = now;
+    if (GAME_STATE.mode === "playing") update(dt);
+    draw();
+    requestAnimationFrame(loop);
+  }
+
+  // Bootstrap UI events
+  window.onload = function () {
+    WORLD.init();
+    INPUT.init();
+    document.getElementById("btn-start").addEventListener("click", () => {
+      AUDIO.init();
+      GAME_STATE.mode = "playing";
+      document.getElementById("start-screen").classList.add("hidden");
+      document.getElementById("hud").style.display = "block";
+      INPUT.requestPointerLockSafe();
+      UI.updateHUD();
+    });
+    document.getElementById("btn-resume").addEventListener("click", () => PAUSE.resume());
+    document.getElementById("btn-restart-cp").addEventListener("click", () => CHECKPOINT.restore());
+    document.getElementById("btn-quit").addEventListener("click", () => location.reload());
+    document.getElementById("btn-close-journal").addEventListener("click", () => UI.toggleJournal());
+    document.getElementById("btn-ending-cp").addEventListener("click", () => CHECKPOINT.restore());
+    document.getElementById("btn-ending-title").addEventListener("click", () => location.reload());
+    document.getElementById("dialogue-box").addEventListener("click", () => UI.hideDialogue());
+    requestAnimationFrame(loop);
+  };
+})();
+</script>
+</body>
+</html>
