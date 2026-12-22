@@ -1,0 +1,2084 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <title>FC BROADCAST 3D — 11v11 Football Simulation</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg-dark: #070b12;
+      --panel-bg: rgba(13, 20, 33, 0.88);
+      --accent: #10b981;
+      --accent-2: #38bdf8;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: var(--bg-dark);
+      color: #f8fafc;
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      user-select: none;
+    }
+    #game-root {
+      position: relative;
+      width: 100vw;
+      height: 100vh;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    #pitch-canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      cursor: crosshair;
+    }
+    .glass-panel {
+      background: var(--panel-bg);
+      backdrop-filter: blur(14px);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      border-radius: 14px;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.55);
+    }
+    .broadcast-bar {
+      background: linear-gradient(90deg, rgba(8, 13, 24, 0.94) 0%, rgba(17, 27, 46, 0.92) 50%, rgba(8, 13, 24, 0.94) 100%);
+      border-bottom: 1px solid rgba(255, 255, 255, 0.14);
+    }
+    .btn-primary {
+      background: linear-gradient(135deg, #10b981 0%, #059669 100%);
+      color: #03150e;
+      font-weight: 800;
+      border-radius: 10px;
+      transition: transform 0.12s ease, filter 0.15s ease;
+    }
+    .btn-primary:hover { filter: brightness(1.08); transform: translateY(-1px); }
+    .btn-primary:active { transform: translateY(0); }
+    .btn-secondary {
+      background: rgba(255, 255, 255, 0.08);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      color: #f8fafc;
+      font-weight: 600;
+      border-radius: 10px;
+      transition: background 0.15s ease, transform 0.12s ease;
+    }
+    .btn-secondary:hover { background: rgba(255, 255, 255, 0.15); }
+    .scroll-thin::-webkit-scrollbar { width: 6px; height: 6px; }
+    .scroll-thin::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.2); border-radius: 999px; }
+  </style>
+</head>
+<body>
+  <div id="game-root">
+    <!-- 방송 중계 상단 HUD (경기 중 표시) -->
+    <div id="hud-top" class="hidden broadcast-bar px-3 sm:px-5 py-2 flex items-center justify-between gap-2 z-20">
+      <div class="flex items-center gap-2 sm:gap-3 min-w-0">
+        <span class="px-2 py-0.5 text-[11px] font-extrabold tracking-wider uppercase rounded bg-red-600 text-white">LIVE</span>
+        <div class="flex items-center gap-2 bg-slate-900/90 border border-white/15 rounded-lg px-2.5 py-1">
+          <span id="hud-home-swatch" class="w-3 h-3 rounded-full inline-block"></span>
+          <span id="hud-home-name" class="text-xs sm:text-sm font-bold truncate max-w-[90px]">HOME</span>
+          <span id="hud-home-score" class="text-base sm:text-lg font-black text-emerald-400 px-1">0</span>
+          <span class="text-slate-400 font-bold">:</span>
+          <span id="hud-away-score" class="text-base sm:text-lg font-black text-sky-400 px-1">0</span>
+          <span id="hud-away-name" class="text-xs sm:text-sm font-bold truncate max-w-[90px]">AWAY</span>
+          <span id="hud-away-swatch" class="w-3 h-3 rounded-full inline-block"></span>
+        </div>
+        <div class="hidden md:flex items-center gap-2 text-xs text-slate-300 bg-slate-900/70 px-2.5 py-1 rounded-lg border border-white/10">
+          <span id="hud-period" class="font-bold text-amber-400">1H</span>
+          <span id="hud-clock" class="font-mono font-bold text-white">00:00</span>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-2">
+        <div id="hud-ctrl-info" class="hidden lg:flex items-center gap-2 text-[11px] text-slate-300 bg-slate-900/70 px-3 py-1 rounded-lg border border-white/10">
+          <span>WASD/방향키: 이동</span>
+          <span>·</span>
+          <span>R: 선수전환</span>
+          <span>·</span>
+          <span>CapsLock: 질주</span>
+          <span>·</span>
+          <span>L/Space: 태클</span>
+          <span>·</span>
+          <span>클릭: 슈팅(길수록 강함)</span>
+        </div>
+        <button id="btn-pause" class="btn-secondary px-3 py-1.5 text-xs">일시정지 (ESC)</button>
+      </div>
+    </div>
+
+    <!-- 메인 2.5D 경기장 캔버스 -->
+    <canvas id="pitch-canvas"></canvas>
+
+    <!-- 경기 중 하단 티커 / 이벤트 배너 -->
+    <div id="hud-banner" class="hidden pointer-events-none absolute top-16 left-1/2 -translate-x-1/2 z-20 transition-all duration-300">
+      <div id="hud-banner-text" class="px-6 py-2 rounded-full bg-slate-950/90 border border-emerald-400/50 text-emerald-300 font-black tracking-widest text-sm sm:text-lg shadow-2xl">
+        KICK OFF
+      </div>
+    </div>
+
+    <!-- 조작 선수 / 미니 상태 바 -->
+    <div id="hud-bottom" class="hidden pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 z-20 flex items-center gap-3 px-4 py-1.5 rounded-full bg-slate-950/80 border border-white/15 text-xs">
+      <span id="hud-active-p1" class="font-bold text-emerald-300">P1: -</span>
+      <span class="text-slate-500">|</span>
+      <span id="hud-stamina-bar" class="text-slate-200">체력 100%</span>
+    </div>
+
+    <!-- UI 오버레이 컨테이너 -->
+    <div id="ui-overlay" class="absolute inset-0 z-30 flex items-center justify-center p-3 sm:p-6 bg-slate-950/65 backdrop-blur-sm overflow-y-auto">
+      <!-- 메인 메뉴 -->
+      <div id="screen-main" class="glass-panel w-full max-w-2xl p-6 sm:p-8 space-y-6">
+        <div class="flex items-start justify-between gap-4">
+          <div>
+            <h1 class="text-3xl sm:text-4xl font-black tracking-tight text-white">FC BROADCAST 2.5D</h1>
+            <p class="text-sm text-slate-300 mt-1">전·후반 각 5분 · 자동 선수 전환 · 마우스 슈팅 · 싱글플레이 · 리그 &amp; 토너먼트</p>
+          </div>
+          <div class="text-right text-xs text-slate-400 hidden sm:block">
+            <div>규격: 105m × 68m</div>
+            <div>고정 능력치 스쿼드</div>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <button data-nav="mode-select" data-mode="friendly" class="btn-primary p-4 text-left flex flex-col justify-between h-28">
+            <span class="text-xs uppercase tracking-wider opacity-80">Quick Match</span>
+            <div>
+              <div class="text-lg font-black">친선 경기</div>
+              <div class="text-xs font-semibold opacity-85">싱글플레이 (1P vs AI)</div>
+            </div>
+          </button>
+          <button data-nav="league" class="btn-secondary p-4 text-left flex flex-col justify-between h-28">
+            <span class="text-xs uppercase tracking-wider text-sky-300">Season</span>
+            <div>
+              <div class="text-lg font-black">리그 모드</div>
+              <div class="text-xs text-slate-300">순위표 · 승점 · 경기 기록</div>
+            </div>
+          </button>
+          <button data-nav="tournament" class="btn-secondary p-4 text-left flex flex-col justify-between h-28">
+            <span class="text-xs uppercase tracking-wider text-amber-300">Knockout</span>
+            <div>
+              <div class="text-lg font-black">토너먼트 모드</div>
+              <div class="text-xs text-slate-300">8강 · 준결승 · 결승 · 승부차기</div>
+            </div>
+          </button>
+        </div>
+
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-1">
+          <button data-nav="squad" class="btn-secondary py-2.5 px-3 text-sm">선수 명단 / 영입·방출</button>
+          <button data-nav="formation" class="btn-secondary py-2.5 px-3 text-sm">포메이션 설정</button>
+          <button id="btn-reset-save" class="btn-secondary py-2.5 px-3 text-sm text-rose-300">데이터 초기화</button>
+          <button id="btn-controls-help" class="btn-secondary py-2.5 px-3 text-sm">조작법 안내</button>
+        </div>
+
+        <div id="controls-box" class="hidden rounded-xl bg-slate-900/90 border border-white/10 p-4 text-xs text-slate-300 grid grid-cols-1 sm:grid-cols-2 gap-2">
+          <div><strong class="text-white">이동:</strong> WASD (보조: 방향키) · <strong class="text-white">R:</strong> 가장 가까운 선수 전환 · <strong class="text-white">CapsLock:</strong> 질주</div>
+          <div><strong class="text-white">액션:</strong> L / Space 태클 · 마우스 클릭 슈팅 (짧게 누름도 슈팅, 길수록 파워 증가)</div>
+          <div><strong class="text-white">조준:</strong> 마우스 커서 위치 방향으로 슈팅</div>
+          <div><strong class="text-white">일시정지:</strong> ESC</div>
+        </div>
+      </div>
+
+      <!-- 모드 & 팀 선택 화면 -->
+      <div id="screen-mode-select" class="hidden glass-panel w-full max-w-3xl p-6 space-y-5">
+        <div class="flex items-center justify-between">
+          <div>
+            <h2 class="text-2xl font-black">친선 경기 설정</h2>
+            <p class="text-xs text-slate-400">싱글플레이(1P vs AI) 홈/원정 팀을 선택하세요.</p>
+          </div>
+          <button data-nav="main" class="btn-secondary px-3 py-1.5 text-xs">뒤로</button>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2">
+          <span class="px-3.5 py-1.5 rounded-lg bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 text-xs font-bold">
+            싱글플레이 (1P vs AI)
+          </span>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div class="p-4 rounded-xl bg-slate-900/80 border border-white/10 space-y-2">
+            <div class="text-xs font-bold text-emerald-400 uppercase">HOME TEAM (P1)</div>
+            <select id="select-home-team" class="w-full bg-slate-800 border border-white/15 rounded-lg px-3 py-2 text-sm text-white"></select>
+            <div id="home-team-summary" class="text-xs text-slate-300"></div>
+          </div>
+          <div class="p-4 rounded-xl bg-slate-900/80 border border-white/10 space-y-2">
+            <div class="text-xs font-bold text-sky-400 uppercase">AWAY TEAM (AI)</div>
+            <select id="select-away-team" class="w-full bg-slate-800 border border-white/15 rounded-lg px-3 py-2 text-sm text-white"></select>
+            <div id="away-team-summary" class="text-xs text-slate-300"></div>
+          </div>
+        </div>
+
+        <div class="flex justify-end gap-3">
+          <button id="btn-start-friendly" class="btn-primary px-6 py-3 text-sm">경기 시작 (전·후반 각 5분)</button>
+        </div>
+      </div>
+
+      <!-- 선수 명단 / 영입·방출 화면 -->
+      <div id="screen-squad" class="hidden glass-panel w-full max-w-4xl p-6 space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 class="text-2xl font-black">선수 명단 관리 (영입 / 방출)</h2>
+            <p class="text-xs text-slate-400">선수 능력치는 고정입니다. 최소 11명 이상 유지해야 하며 선발 11명이 경기에 출전합니다.</p>
+          </div>
+          <div class="flex items-center gap-2">
+            <select id="squad-team-select" class="bg-slate-800 border border-white/15 rounded-lg px-3 py-1.5 text-sm"></select>
+            <button data-nav="main" class="btn-secondary px-3 py-1.5 text-xs">메인으로</button>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
+          <div class="lg:col-span-2 rounded-xl bg-slate-900/80 border border-white/10 p-3 max-h-[380px] overflow-y-auto scroll-thin">
+            <div class="text-xs font-bold text-emerald-300 mb-2">보유 선수 (<span id="squad-count">0</span>명)</div>
+            <div id="squad-list" class="space-y-1.5"></div>
+          </div>
+          <div class="rounded-xl bg-slate-900/80 border border-white/10 p-3 max-h-[380px] overflow-y-auto scroll-thin">
+            <div class="text-xs font-bold text-sky-300 mb-2">FA 영입 시장</div>
+            <div id="fa-list" class="space-y-1.5"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 포메이션 설정 화면 -->
+      <div id="screen-formation" class="hidden glass-panel w-full max-w-3xl p-6 space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 class="text-2xl font-black">포메이션 및 포지션 설정</h2>
+            <p class="text-xs text-slate-400">GK 1 · DF 4 · MF 3 · FW 3 구조의 포메이션을 선택하거나 선수 포지션을 전환합니다.</p>
+          </div>
+          <div class="flex items-center gap-2">
+            <select id="formation-team-select" class="bg-slate-800 border border-white/15 rounded-lg px-3 py-1.5 text-sm"></select>
+            <select id="formation-preset-select" class="bg-slate-800 border border-white/15 rounded-lg px-3 py-1.5 text-sm">
+              <option value="4-3-3">4-3-3</option>
+              <option value="4-4-2">4-4-2 (3MF 변형)</option>
+              <option value="3-4-3">3-4-3 (4DF 유지)</option>
+            </select>
+            <button data-nav="main" class="btn-secondary px-3 py-1.5 text-xs">메인으로</button>
+          </div>
+        </div>
+        <div id="formation-pitch-preview" class="relative w-full h-72 rounded-xl bg-emerald-800/80 border-2 border-white/30 overflow-hidden"></div>
+      </div>
+
+      <!-- 리그 모드 화면 -->
+      <div id="screen-league" class="hidden glass-panel w-full max-w-4xl p-6 space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 class="text-2xl font-black">리그 순위표 &amp; 일정</h2>
+            <p class="text-xs text-slate-400">승 3점 · 무 1점 · 패 0점 · 골득실 우선</p>
+          </div>
+          <div class="flex items-center gap-2">
+            <select id="league-user-team" class="bg-slate-800 border border-white/15 rounded-lg px-3 py-1.5 text-sm"></select>
+            <button id="btn-league-play-next" class="btn-primary px-4 py-1.5 text-xs">다음 경기 플레이</button>
+            <button id="btn-league-reset" class="btn-secondary px-3 py-1.5 text-xs">시즌 초기화</button>
+            <button data-nav="main" class="btn-secondary px-3 py-1.5 text-xs">메인으로</button>
+          </div>
+        </div>
+        <div class="overflow-x-auto rounded-xl border border-white/10 bg-slate-900/80">
+          <table class="w-full text-xs sm:text-sm text-left">
+            <thead class="bg-slate-800/90 text-slate-300">
+              <tr>
+                <th class="py-2.5 px-3">#</th>
+                <th class="py-2.5 px-3">팀</th>
+                <th class="py-2.5 px-2 text-center">경기</th>
+                <th class="py-2.5 px-2 text-center">승</th>
+                <th class="py-2.5 px-2 text-center">무</th>
+                <th class="py-2.5 px-2 text-center">패</th>
+                <th class="py-2.5 px-2 text-center">득실</th>
+                <th class="py-2.5 px-3 text-right">승점</th>
+              </tr>
+            </thead>
+            <tbody id="league-table-body" class="divide-y divide-white/10"></tbody>
+          </table>
+        </div>
+        <div id="league-next-match" class="text-xs text-emerald-300 font-semibold"></div>
+      </div>
+
+      <!-- 토너먼트 모드 화면 -->
+      <div id="screen-tournament" class="hidden glass-panel w-full max-w-4xl p-6 space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 class="text-2xl font-black">토너먼트 대진표 (8강 ~ 결승)</h2>
+            <p class="text-xs text-slate-400">무승부 시 승부차기 또는 연장 골든골 판정</p>
+          </div>
+          <div class="flex items-center gap-2">
+            <select id="tournament-user-team" class="bg-slate-800 border border-white/15 rounded-lg px-3 py-1.5 text-sm"></select>
+            <button id="btn-tournament-play" class="btn-primary px-4 py-1.5 text-xs">현재 라운드 경기</button>
+            <button id="btn-tournament-reset" class="btn-secondary px-3 py-1.5 text-xs">대진표 재생성</button>
+            <button data-nav="main" class="btn-secondary px-3 py-1.5 text-xs">메인으로</button>
+          </div>
+        </div>
+        <div id="tournament-bracket" class="grid grid-cols-1 md:grid-cols-3 gap-4"></div>
+        <div id="tournament-champion" class="text-center text-amber-300 font-black text-base"></div>
+      </div>
+
+      <!-- 일시정지 메뉴 -->
+      <div id="screen-pause" class="hidden glass-panel w-full max-w-md p-6 space-y-4 text-center">
+        <h2 class="text-2xl font-black">경기 일시정지</h2>
+        <p class="text-xs text-slate-400">전·후반 각 5분 진행 중</p>
+        <div class="flex flex-col gap-2.5">
+          <button id="btn-resume" class="btn-primary py-2.5 text-sm">경기 재개</button>
+          <button id="btn-restart-match" class="btn-secondary py-2.5 text-sm">경기 재시작</button>
+          <button id="btn-quit-match" class="btn-secondary py-2.5 text-sm text-rose-300">메뉴로 나가기</button>
+        </div>
+      </div>
+
+      <!-- 경기 종료 결과 화면 -->
+      <div id="screen-result" class="hidden glass-panel w-full max-w-lg p-6 space-y-5 text-center">
+        <div class="text-xs font-bold uppercase tracking-widest text-emerald-400">FULL TIME</div>
+        <h2 id="result-headline" class="text-3xl font-black">HOME WIN</h2>
+        <div id="result-score" class="text-5xl font-black tracking-wider text-white">0 : 0</div>
+        <div id="result-sub" class="text-xs text-slate-300"></div>
+        <div class="grid grid-cols-3 gap-2 text-xs bg-slate-900/80 border border-white/10 rounded-xl p-3">
+          <div><div class="text-slate-400">슈팅</div><div id="stat-shots" class="font-bold text-sm mt-0.5">0 - 0</div></div>
+          <div><div class="text-slate-400">패스</div><div id="stat-passes" class="font-bold text-sm mt-0.5">0 - 0</div></div>
+          <div><div class="text-slate-400">태클</div><div id="stat-tackles" class="font-bold text-sm mt-0.5">0 - 0</div></div>
+        </div>
+        <div class="flex flex-wrap justify-center gap-2.5">
+          <button id="btn-result-rematch" class="btn-primary px-5 py-2.5 text-sm">재경기</button>
+          <button id="btn-result-continue" class="btn-secondary px-5 py-2.5 text-sm">모드 화면으로</button>
+          <button data-nav="main" class="btn-secondary px-5 py-2.5 text-sm">메인 메뉴</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+  (() => {
+    'use strict';
+
+    // =========================================================================
+    // 1. CONFIG & DEFAULT TEAM DATA
+    // =========================================================================
+    const CONFIG = {
+      PITCH_W: 2100,
+      PITCH_H: 1360,
+      GOAL_W: 220,
+      GOAL_DEPTH: 70,
+      PLAYER_RADIUS: 18,
+      BALL_RADIUS: 9,
+      HALF_DURATION_SEC: 300, // 전·후반 각 5분
+      STORAGE_KEY: 'fc_broadcast_25d_save_v1',
+      FORMATIONS: {
+        '4-3-3': [
+          { pos: 'GK', x: 0.05, y: 0.50 },
+          { pos: 'LB', x: 0.22, y: 0.16 },
+          { pos: 'CB', x: 0.20, y: 0.38 },
+          { pos: 'CB', x: 0.20, y: 0.62 },
+          { pos: 'RB', x: 0.22, y: 0.84 },
+          { pos: 'CM', x: 0.45, y: 0.28 },
+          { pos: 'CDM', x: 0.38, y: 0.50 },
+          { pos: 'CM', x: 0.45, y: 0.72 },
+          { pos: 'LW', x: 0.72, y: 0.20 },
+          { pos: 'ST', x: 0.80, y: 0.50 },
+          { pos: 'RW', x: 0.72, y: 0.80 }
+        ],
+        '4-4-2': [
+          { pos: 'GK', x: 0.05, y: 0.50 },
+          { pos: 'LB', x: 0.22, y: 0.16 },
+          { pos: 'CB', x: 0.20, y: 0.38 },
+          { pos: 'CB', x: 0.20, y: 0.62 },
+          { pos: 'RB', x: 0.22, y: 0.84 },
+          { pos: 'LM', x: 0.48, y: 0.24 },
+          { pos: 'CM', x: 0.42, y: 0.50 },
+          { pos: 'RM', x: 0.48, y: 0.76 },
+          { pos: 'LW', x: 0.70, y: 0.30 },
+          { pos: 'ST', x: 0.81, y: 0.50 },
+          { pos: 'RW', x: 0.70, y: 0.70 }
+        ],
+        '3-4-3': [
+          { pos: 'GK', x: 0.05, y: 0.50 },
+          { pos: 'CB', x: 0.20, y: 0.22 },
+          { pos: 'CB', x: 0.18, y: 0.50 },
+          { pos: 'CB', x: 0.20, y: 0.78 },
+          { pos: 'LB', x: 0.36, y: 0.15 },
+          { pos: 'CM', x: 0.46, y: 0.38 },
+          { pos: 'CM', x: 0.46, y: 0.62 },
+          { pos: 'RB', x: 0.36, y: 0.85 },
+          { pos: 'LW', x: 0.73, y: 0.22 },
+          { pos: 'ST', x: 0.82, y: 0.50 },
+          { pos: 'RW', x: 0.73, y: 0.78 }
+        ]
+      }
+    };
+
+    function makeRoster(prefix, seed) {
+      const slots = ['GK', 'LB', 'CB', 'CB', 'RB', 'CM', 'CDM', 'CM', 'LW', 'ST', 'RW'];
+      return slots.map((pos, idx) => {
+        const bias = (seed * 7 + idx * 13) % 14;
+        const isGK = pos === 'GK';
+        const isAtt = ['LW', 'ST', 'RW'].includes(pos);
+        const isDef = ['LB', 'CB', 'RB', 'CDM'].includes(pos);
+        return {
+          id: `${prefix}_${idx}`,
+          name: `${prefix} #${idx + 1}`,
+          pos,
+          pace: isGK ? 56 + (bias % 8) : 72 + ((bias + (isAtt ? 10 : 0)) % 19),
+          shooting: isGK ? 45 : 64 + ((bias + (isAtt ? 16 : 0)) % 22),
+          passing: 68 + ((bias + (pos === 'CM' ? 12 : 0)) % 19),
+          defending: isGK ? 82 + (bias % 8) : 60 + ((bias + (isDef ? 18 : 0)) % 22),
+          stamina: 82 + (bias % 12)
+        };
+      });
+    }
+
+    function createDefaultTeams() {
+      const specs = [
+        ['seoul', 'FC 서울라이트', '#dc2626', '#fef08a', '4-3-3', 1],
+        ['busan', '부산 하버', '#1d4ed8', '#93c5fd', '4-3-3', 2],
+        ['incheon', '인천 스카이', '#06b6d4', '#0f172a', '4-4-2', 3],
+        ['daegu', '대구 솔라', '#f97316', '#451a03', '3-4-3', 4],
+        ['gwangju', '광주 그린', '#16a34a', '#dcfce7', '4-3-3', 5],
+        ['daejeon', '대전 와인', '#7e22ce', '#f3e8ff', '4-4-2', 6],
+        ['suwon', '수원 블루', '#1e3a8a', '#facc15', '4-3-3', 7],
+        ['jeju', '제주 오렌지', '#ec4899', '#fff1f2', '3-4-3', 8]
+      ];
+      const teams = {};
+      specs.forEach(([id, name, primary, secondary, formation, seed]) => {
+        teams[id] = { id, name, primary, secondary, formation, roster: makeRoster(name.slice(0, 2), seed) };
+      });
+      const freeAgents = [
+        { id: 'fa_1', name: '한지훈', pos: 'ST', pace: 86, shooting: 85, passing: 74, defending: 45, stamina: 86 },
+        { id: 'fa_2', name: '서민재', pos: 'CM', pace: 79, shooting: 76, passing: 87, defending: 74, stamina: 90 },
+        { id: 'fa_3', name: '오태현', pos: 'CB', pace: 75, shooting: 52, passing: 72, defending: 87, stamina: 85 },
+        { id: 'fa_4', name: '윤서연', pos: 'LW', pace: 89, shooting: 80, passing: 79, defending: 48, stamina: 84 }
+      ];
+      return { teams, freeAgents };
+    }
+
+    function loadData() {
+      try {
+        const raw = localStorage.getItem(CONFIG.STORAGE_KEY);
+        if (!raw) return createDefaultTeams();
+        const parsed = JSON.parse(raw);
+        if (!parsed || !parsed.teams || !parsed.teams.seoul) return createDefaultTeams();
+        const defaults = createDefaultTeams();
+        Object.keys(defaults.teams).forEach(id => {
+          if (parsed.teams[id]) {
+            parsed.teams[id].primary = defaults.teams[id].primary;
+            parsed.teams[id].secondary = defaults.teams[id].secondary;
+          }
+        });
+        return parsed;
+      } catch {
+        return createDefaultTeams();
+      }
+    }
+
+    function saveData() {
+      try {
+        localStorage.setItem(CONFIG.STORAGE_KEY, JSON.stringify(GameState.data));
+      } catch {
+        // 저장소 제한 무시
+      }
+    }
+
+    // =========================================================================
+    // 2. GAME STATE
+    // =========================================================================
+    const GameState = {
+      screen: 'main',
+      mode: 'friendly',
+      paused: false,
+      data: createDefaultTeams(),
+      match: null,
+      league: null,
+      tournament: null,
+      difficulty: {
+        friendlyWins: 0,
+        matchesPlayed: 0
+      },
+      lastContext: { homeId: 'seoul', awayId: 'busan', mode: 'friendly' }
+    };
+
+    function getAiDifficulty(match) {
+      const ctx = GameState.lastContext || {};
+      let level = 0; // 0 (입문/쉬움) ~ 1 (최상급)
+
+      if (ctx.mode === 'league' && GameState.league) {
+        const playedCount = GameState.league.fixtures.filter(f => f.played).length;
+        const total = Math.max(1, GameState.league.fixtures.length);
+        level = Math.min(1, playedCount / (total * 0.75));
+      } else if (ctx.mode === 'tournament' && GameState.tournament) {
+        const round = GameState.tournament.round || 0;
+        level = Math.min(1, 0.25 + round * 0.35);
+      } else {
+        const prog = (GameState.difficulty?.matchesPlayed || 0) * 0.12 + (GameState.difficulty?.friendlyWins || 0) * 0.08;
+        level = Math.min(1, prog);
+      }
+
+      if (match && match.half === 2) {
+        level = Math.min(1, level + 0.08);
+      }
+
+      return {
+        level,
+        speedScale: 0.72 + level * 0.42,       // 초반엔 느리고 후반/진행도에 따라 빨라짐
+        gkScale: 0.62 + level * 0.55,          // 초반 골키퍼 반응 느림
+        shootChance: 0.65 + level * 1.45,      // 슈팅 빈도 증가
+        passChance: 1.0 + level * 1.8,         // 패스 연계 증가
+        tackleChance: 0.55 + level * 1.55,     // 압박/태클 빈도 증가
+        shootAccuracy: 185 - level * 125       // 초반 슈팅 오차 큼 -> 갈수록 정교
+      };
+    }
+
+    // =========================================================================
+    // 3. INPUT: 키보드 및 마우스 입력
+    // =========================================================================
+    const Input = {
+      keys: new Set(),
+      justPressed: new Set(),
+      mouse: { x: 0, y: 0, down: false, downTime: 0, clicked: false },
+      init() {
+        window.addEventListener('keydown', e => {
+          const k = e.key.toLowerCase();
+          if (['arrowup', 'arrowdown', 'arrowleft', 'arrowright', ' '].includes(k)) {
+            e.preventDefault();
+          }
+          if (!this.keys.has(k)) this.justPressed.add(k);
+          this.keys.add(k);
+          if (k === 'escape' && GameState.match && GameState.screen === 'playing') {
+            togglePause();
+          }
+        });
+        window.addEventListener('keyup', e => {
+          this.keys.delete(e.key.toLowerCase());
+        });
+        window.addEventListener('blur', () => {
+          this.keys.clear();
+          this.justPressed.clear();
+          this.mouse.down = false;
+        });
+
+        const canvas = document.getElementById('pitch-canvas');
+        canvas.addEventListener('mousemove', e => {
+          const rect = canvas.getBoundingClientRect();
+          this.mouse.x = e.clientX - rect.left;
+          this.mouse.y = e.clientY - rect.top;
+        });
+        canvas.addEventListener('mousedown', e => {
+          if (e.button !== 0) return;
+          const rect = canvas.getBoundingClientRect();
+          this.mouse.x = e.clientX - rect.left;
+          this.mouse.y = e.clientY - rect.top;
+          this.mouse.down = true;
+          this.mouse.downTime = performance.now();
+        });
+        window.addEventListener('mouseup', e => {
+          if (e.button !== 0) return;
+          if (this.mouse.down) {
+            this.mouse.clicked = true;
+            this.mouse.down = false;
+          }
+        });
+      },
+      consume(key) {
+        const k = key.toLowerCase();
+        if (this.justPressed.has(k)) {
+          this.justPressed.delete(k);
+          return true;
+        }
+        return false;
+      },
+      clearFrame() {
+        this.justPressed.clear();
+        this.mouse.clicked = false;
+      }
+    };
+
+    // =========================================================================
+    // 4. EFFECTS: 파티클 및 시각 효과
+    // =========================================================================
+    const Effects = {
+      particles: [],
+      spawnBurst(x, y, color, count = 16) {
+        for (let i = 0; i < count; i++) {
+          const a = Math.random() * Math.PI * 2;
+          const sp = 60 + Math.random() * 240;
+          this.particles.push({
+            x, y,
+            vx: Math.cos(a) * sp,
+            vy: Math.sin(a) * sp,
+            life: 0.45 + Math.random() * 0.45,
+            maxLife: 0.9,
+            color,
+            size: 3 + Math.random() * 4
+          });
+        }
+      },
+      update(dt) {
+        for (let i = this.particles.length - 1; i >= 0; i--) {
+          const p = this.particles[i];
+          p.x += p.vx * dt;
+          p.y += p.vy * dt;
+          p.vx *= 0.94;
+          p.vy *= 0.94;
+          p.life -= dt;
+          if (p.life <= 0) this.particles.splice(i, 1);
+        }
+      },
+      draw(ctx, canvas) {
+        for (const p of this.particles) {
+          const pos = Camera.worldToScreen(p.x, p.y, canvas);
+          const alpha = Math.max(0, p.life / p.maxLife);
+          ctx.globalAlpha = alpha;
+          ctx.fillStyle = p.color;
+          ctx.beginPath();
+          ctx.arc(pos.x, pos.y, p.size * Camera.zoom, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.globalAlpha = 1;
+      }
+    };
+
+    // =========================================================================
+    // 5. CAMERA: 방송 중계 스타일 추적 카메라
+    // =========================================================================
+    const Camera = {
+      x: CONFIG.PITCH_W / 2,
+      y: CONFIG.PITCH_H / 2,
+      zoom: 0.65,
+      shake: 0,
+      goalFocusTimer: 0,
+      update(match, dt) {
+        const canvas = document.getElementById('pitch-canvas');
+        const targetX = match.ball.x * 0.72 + (CONFIG.PITCH_W / 2) * 0.28;
+        const targetY = match.ball.y * 0.72 + (CONFIG.PITCH_H / 2) * 0.28;
+        const lerp = 1 - Math.exp(-dt * (this.goalFocusTimer > 0 ? 2.2 : 5.2));
+        this.x += (targetX - this.x) * lerp;
+        this.y += (targetY - this.y) * lerp;
+
+        const baseZoom = Math.max(canvas.width / (CONFIG.PITCH_W * 0.72), canvas.height / (CONFIG.PITCH_H * 0.78));
+        const targetZoom = this.goalFocusTimer > 0 ? baseZoom * 1.25 : baseZoom;
+        this.zoom += (targetZoom - this.zoom) * (1 - Math.exp(-dt * 4));
+
+        if (this.goalFocusTimer > 0) this.goalFocusTimer = Math.max(0, this.goalFocusTimer - dt);
+        if (this.shake > 0) this.shake = Math.max(0, this.shake - dt * 28);
+      },
+      worldToScreen(wx, wy, canvas) {
+        const tiltY = 0.88;
+        const sx = (wx - this.x) * this.zoom + canvas.width / 2;
+        const sy = (wy - this.y) * this.zoom * tiltY + canvas.height / 2;
+        return { x: sx, y: sy };
+      },
+      screenToWorld(sx, sy, canvas) {
+        const tiltY = 0.88;
+        const wx = (sx - canvas.width / 2) / this.zoom + this.x;
+        const wy = (sy - canvas.height / 2) / (this.zoom * tiltY) + this.y;
+        return { x: wx, y: wy };
+      }
+    };
+
+    // =========================================================================
+    // 6. PLAYER & TEAM BUILDER
+    // =========================================================================
+    function buildMatchPlayers(team, side) {
+      const slots = CONFIG.FORMATIONS[team.formation] || CONFIG.FORMATIONS['4-3-3'];
+      return slots.map((slot, i) => {
+        const rosterPlayer = team.roster[i] || team.roster[0];
+        const normX = side === 'home' ? slot.x : 1 - slot.x;
+        const homeX = normX * CONFIG.PITCH_W;
+        const homeY = slot.y * CONFIG.PITCH_H;
+        return {
+          id: `${side}_${i}`,
+          team: side,
+          name: rosterPlayer.name,
+          slotPos: slot.pos,
+          pace: rosterPlayer.pace,
+          shooting: rosterPlayer.shooting,
+          passing: rosterPlayer.passing,
+          defending: rosterPlayer.defending,
+          stamina: rosterPlayer.stamina,
+          staminaCur: 100,
+          x: homeX,
+          y: homeY,
+          homeX,
+          homeY,
+          vx: 0,
+          vy: 0,
+          facing: side === 'home' ? 0 : Math.PI,
+          animPhase: i * 0.7,
+          cooldown: 0,
+          tackleTimer: 0
+        };
+      });
+    }
+
+    function updatePlayerPhysics(p, match, dt) {
+      if (p.cooldown > 0) p.cooldown = Math.max(0, p.cooldown - dt);
+      if (p.tackleTimer > 0) p.tackleTimer = Math.max(0, p.tackleTimer - dt);
+
+      // 선수 간 충돌 최소화
+      for (const other of match.players) {
+        if (other === p) continue;
+        const dx = p.x - other.x;
+        const dy = p.y - other.y;
+        const dist = Math.hypot(dx, dy);
+        const minDist = CONFIG.PLAYER_RADIUS * 1.9;
+        if (dist > 0.001 && dist < minDist) {
+          const push = (minDist - dist) * 0.5;
+          p.x += (dx / dist) * push;
+          p.y += (dy / dist) * push;
+        }
+      }
+
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      const damp = Math.exp(-dt * 7.8);
+      p.vx *= damp;
+      p.vy *= damp;
+
+      const speed = Math.hypot(p.vx, p.vy);
+      if (speed > 18) p.animPhase += speed * dt * 0.055;
+
+      p.x = Math.max(-CONFIG.GOAL_DEPTH * 0.5, Math.min(CONFIG.PITCH_W + CONFIG.GOAL_DEPTH * 0.5, p.x));
+      p.y = Math.max(0, Math.min(CONFIG.PITCH_H, p.y));
+    }
+
+    // =========================================================================
+    // 7. BALL: 공 물리, 드리블, 아웃 & 골 판정
+    // =========================================================================
+    const Ball = {
+      create() {
+        return {
+          x: CONFIG.PITCH_W / 2,
+          y: CONFIG.PITCH_H / 2,
+          z: 0,
+          vx: 0,
+          vy: 0,
+          vz: 0,
+          ownerId: null,
+          lastTouchTeam: 'home',
+          pickupCooldown: 0
+        };
+      },
+      update(match, dt) {
+        const b = match.ball;
+        if (b.pickupCooldown > 0) b.pickupCooldown = Math.max(0, b.pickupCooldown - dt);
+
+        if (b.ownerId) {
+          const owner = match.players.find(p => p.id === b.ownerId);
+          if (!owner || owner.tackleTimer > 0) {
+            b.ownerId = null;
+          } else {
+            b.x = owner.x + Math.cos(owner.facing) * (CONFIG.PLAYER_RADIUS + 6);
+            b.y = owner.y + Math.sin(owner.facing) * (CONFIG.PLAYER_RADIUS + 6);
+            b.z = 0;
+            b.vx = owner.vx;
+            b.vy = owner.vy;
+            b.lastTouchTeam = owner.team;
+            match.stats[owner.team].possessionTicks++;
+            return;
+          }
+        }
+
+        b.x += b.vx * dt;
+        b.y += b.vy * dt;
+        // 공을 찼을 때 공중으로 뜨지 않고 지면(z = 0)을 따라 구르도록 고정
+        b.z = 0;
+        b.vz = 0;
+        const drag = Math.exp(-dt * 1.45);
+        b.vx *= drag;
+        b.vy *= drag;
+
+        // 선수 소유권 획득 판정
+        if (b.pickupCooldown <= 0 && b.z < 28) {
+          for (const p of match.players) {
+            if (p.cooldown > 0 || p.tackleTimer > 0) continue;
+            const d = Math.hypot(p.x - b.x, p.y - b.y);
+            const reach = p.slotPos === 'GK' ? CONFIG.PLAYER_RADIUS * 1.75 : CONFIG.PLAYER_RADIUS + CONFIG.BALL_RADIUS + 7;
+            if (d < reach) {
+              b.ownerId = p.id;
+              b.lastTouchTeam = p.team;
+              p.facing = Math.atan2(b.vy || (p.team === 'home' ? 0 : Math.PI), b.vx || (p.team === 'home' ? 1 : -1));
+              break;
+            }
+          }
+        }
+
+        // 골 판정
+        const goalTop = (CONFIG.PITCH_H - CONFIG.GOAL_W) / 2;
+        const goalBot = (CONFIG.PITCH_H + CONFIG.GOAL_W) / 2;
+        if (b.y > goalTop && b.y < goalBot) {
+          if (b.x < 0 && b.x > -CONFIG.GOAL_DEPTH) {
+            Match.onGoal(match, 'away');
+            return;
+          }
+          if (b.x > CONFIG.PITCH_W && b.x < CONFIG.PITCH_W + CONFIG.GOAL_DEPTH) {
+            Match.onGoal(match, 'home');
+            return;
+          }
+        }
+
+        // 터치라인 / 골라인 아웃 판정
+        if (b.y < 0 || b.y > CONFIG.PITCH_H) {
+          const outY = b.y < 0 ? 12 : CONFIG.PITCH_H - 12;
+          const outX = Math.max(40, Math.min(CONFIG.PITCH_W - 40, b.x));
+          const team = b.lastTouchTeam === 'home' ? 'away' : 'home';
+          Match.restartSetPiece(match, 'throwin', team, outX, outY);
+        } else if (b.x < -20 || b.x > CONFIG.PITCH_W + 20) {
+          const isLeft = b.x < 0;
+          const defendingTeam = isLeft ? 'home' : 'away';
+          const attackingTeam = isLeft ? 'away' : 'home';
+          if (b.lastTouchTeam === attackingTeam) {
+            Match.restartSetPiece(match, 'goalkick', defendingTeam, isLeft ? 120 : CONFIG.PITCH_W - 120, CONFIG.PITCH_H / 2);
+          } else {
+            Match.restartSetPiece(match, 'corner', attackingTeam, isLeft ? 16 : CONFIG.PITCH_W - 16, b.y < CONFIG.PITCH_H / 2 ? 24 : CONFIG.PITCH_H - 24);
+          }
+        }
+      }
+    };
+
+    // =========================================================================
+    // 8. COMBAT: 패스, 스루패스, 슈팅, 태클
+    // =========================================================================
+    const Combat = {
+      pass(match, passer, isThrough, targetWorldPos = null) {
+        if (match.ball.ownerId !== passer.id) return;
+        const mates = match.players.filter(p => p.team === passer.team && p !== passer);
+        if (!mates.length) return;
+        let best = mates[0];
+        let bestScore = -Infinity;
+        const dirX = passer.team === 'home' ? 1 : -1;
+        for (const m of mates) {
+          const dx = m.x - passer.x;
+          const dy = m.y - passer.y;
+          const dist = Math.hypot(dx, dy) || 1;
+          const forward = dx * dirX;
+          let score = (isThrough ? forward * 1.4 - Math.abs(dist - 420) * 0.4 : -Math.abs(dist - 320) + forward * 0.3);
+          if (targetWorldPos) {
+            const aimDist = Math.hypot(m.x - targetWorldPos.x, m.y - targetWorldPos.y);
+            score -= aimDist * 1.2;
+          }
+          if (score > bestScore) { bestScore = score; best = m; }
+        }
+        let dx, dy;
+        if (targetWorldPos) {
+          const aimDist = Math.hypot(best.x - targetWorldPos.x, best.y - targetWorldPos.y);
+          const tx = aimDist < 260 ? best.x + best.vx * 0.2 : targetWorldPos.x;
+          const ty = aimDist < 260 ? best.y + best.vy * 0.2 : targetWorldPos.y;
+          dx = tx - match.ball.x;
+          dy = ty - match.ball.y;
+        } else {
+          const leadX = best.x + best.vx * (isThrough ? 0.55 : 0.25);
+          const leadY = best.y + best.vy * (isThrough ? 0.55 : 0.25);
+          dx = leadX - match.ball.x;
+          dy = leadY - match.ball.y;
+        }
+        const d = Math.hypot(dx, dy) || 1;
+        const speed = isThrough ? 760 : 620;
+        match.ball.ownerId = null;
+        match.ball.pickupCooldown = 0.14;
+        match.ball.vx = (dx / d) * speed;
+        match.ball.vy = (dy / d) * speed;
+        match.ball.vz = 0;
+        match.ball.z = 0;
+        passer.cooldown = 0.28;
+        match.stats[passer.team].passes++;
+      },
+      shoot(match, shooter, targetWorldX, targetWorldY, power = 0.78) {
+        if (match.ball.ownerId !== shooter.id) return;
+        const dx = targetWorldX - match.ball.x;
+        const dy = targetWorldY - match.ball.y;
+        const d = Math.hypot(dx, dy) || 1;
+        const clampedPower = Math.max(0.22, Math.min(1.65, power));
+        const speed = 420 + Math.pow(clampedPower, 1.75) * 920 + shooter.shooting * 1.6;
+        match.ball.ownerId = null;
+        match.ball.pickupCooldown = 0.18;
+        match.ball.vx = (dx / d) * speed;
+        match.ball.vy = (dy / d) * speed;
+        match.ball.vz = 0;
+        match.ball.z = 0;
+        shooter.cooldown = 0.35;
+        Camera.shake = Math.max(Camera.shake, 2.5 + clampedPower * 6);
+        Effects.spawnBurst(match.ball.x, match.ball.y, clampedPower >= 1.0 ? '#ef4444' : '#facc15', 6 + Math.round(clampedPower * 6));
+        match.stats[shooter.team].shots++;
+      },
+      tackle(match, tackler) {
+        if (tackler.cooldown > 0) return;
+        const b = match.ball;
+        const owner = b.ownerId ? match.players.find(p => p.id === b.ownerId) : null;
+
+        // 가장 가까운 상대 선수 또는 공 방향으로 슬라이딩 돌진
+        let targetX = b.x;
+        let targetY = b.y;
+        let nearestOpp = null;
+        let nearestOppDist = Infinity;
+        for (const p of match.players) {
+          if (p.team === tackler.team) continue;
+          const d = Math.hypot(p.x - tackler.x, p.y - tackler.y);
+          if (d < nearestOppDist) {
+            nearestOppDist = d;
+            nearestOpp = p;
+          }
+        }
+        if (nearestOpp && nearestOppDist < CONFIG.PLAYER_RADIUS * 5.2) {
+          targetX = nearestOpp.x;
+          targetY = nearestOpp.y;
+        }
+
+        const angle = Math.atan2(targetY - tackler.y, targetX - tackler.x);
+        tackler.facing = angle;
+        tackler.vx = Math.cos(angle) * 560;
+        tackler.vy = Math.sin(angle) * 560;
+        tackler.tackleTimer = 0.42;
+        tackler.cooldown = 0.58;
+        match.stats[tackler.team].tackles++;
+        Effects.spawnBurst(tackler.x, tackler.y, '#e2e8f0', 8);
+
+        const reach = CONFIG.PLAYER_RADIUS * 3.8;
+        const ballDist = Math.hypot(b.x - tackler.x, b.y - tackler.y);
+        const hitOpponent = owner && owner.team !== tackler.team &&
+          Math.hypot(owner.x - tackler.x, owner.y - tackler.y) <= reach;
+        const hitAnyOpponent = nearestOpp && nearestOppDist <= reach * 0.92;
+
+        if (hitOpponent || hitAnyOpponent || ballDist <= reach) {
+          const defBonus = (tackler.defending - 50) * 0.005;
+          const successProb = Math.min(0.98, Math.max(0.78, (hitOpponent ? 0.9 : 0.8) + defBonus));
+
+          if (owner && owner.team !== tackler.team && (hitOpponent || ballDist <= reach * 1.15)) {
+            owner.cooldown = Math.max(owner.cooldown, 0.55);
+          }
+
+          if (Math.random() < successProb) {
+            b.ownerId = tackler.id;
+            b.lastTouchTeam = tackler.team;
+            b.pickupCooldown = 0;
+            b.vz = 0;
+            b.z = 0;
+            if (tackler.team === 'home') match.activeP1 = tackler;
+            Effects.spawnBurst(b.x, b.y, '#34d399', 12);
+          } else if (owner && owner.team !== tackler.team) {
+            const angleAway = Math.atan2(b.y - tackler.y, b.x - tackler.x);
+            b.ownerId = null;
+            b.pickupCooldown = 0.14;
+            b.vx = Math.cos(angleAway) * 440;
+            b.vy = Math.sin(angleAway) * 440;
+            b.vz = 0;
+            b.z = 0;
+          }
+        }
+      }
+    };
+
+    // =========================================================================
+    // 9. AI: 골키퍼, 압박, 패스, 드리블, 슈팅 및 태클
+    // =========================================================================
+    const AI = {
+      closestToBall(candidates, ball) {
+        if (!candidates || !candidates.length) return null;
+        let best = candidates[0];
+        let bestD = Infinity;
+        for (const p of candidates) {
+          const d = Math.hypot(p.x - ball.x, p.y - ball.y);
+          if (d < bestD) { bestD = d; best = p; }
+        }
+        return best;
+      },
+      steerToward(p, tx, ty, speed, dt) {
+        const dx = tx - p.x;
+        const dy = ty - p.y;
+        const d = Math.hypot(dx, dy);
+        if (d < 6) return;
+        const nx = dx / d;
+        const ny = dy / d;
+        p.vx += nx * speed * dt * 6.5;
+        p.vy += ny * speed * dt * 6.5;
+        p.facing = Math.atan2(ny, nx);
+      },
+      updatePlayer(p, match, dt) {
+        const isHome = p.team === 'home';
+        const diff = getAiDifficulty(match);
+        const speedMult = isHome ? 1.0 : diff.speedScale;
+        const baseSpeed = (155 + p.pace * 1.45) * speedMult;
+        const b = match.ball;
+
+        // 골키퍼 전담 AI
+        if (p.slotPos === 'GK') {
+          const goalX = isHome ? 58 : CONFIG.PITCH_W - 58;
+          const minY = (CONFIG.PITCH_H - CONFIG.GOAL_W) / 2 + 16;
+          const maxY = (CONFIG.PITCH_H + CONFIG.GOAL_W) / 2 - 16;
+          const targetY = Math.max(minY, Math.min(maxY, b.y));
+          const gkSpeed = (150 + p.defending * 1.1) * (isHome ? 1.0 : diff.gkScale);
+          this.steerToward(p, goalX, targetY, gkSpeed, dt);
+          if (b.ownerId === p.id && p.cooldown <= 0) {
+            Combat.pass(match, p, false);
+          }
+          return;
+        }
+
+        // 공을 소유한 경우 (홈/원정 AI 모두 드리블 / 패스 / 슈팅으로 직접 공격 전개)
+        if (b.ownerId === p.id) {
+          const attackGoalX = isHome ? CONFIG.PITCH_W : 0;
+          const goalCenterY = CONFIG.PITCH_H / 2;
+          const distToGoal = Math.hypot(attackGoalX - p.x, goalCenterY - p.y);
+          const isHumanControlled = isHome && p === match.activeP1;
+
+          // 원정 AI는 항상, 홈팀은 조작 중이 아닐 때(또는 공을 잡고 가만히 있을 때) 슈팅·패스 실행
+          const canShoot = distToGoal < (isHome ? 560 : 720) && p.cooldown <= 0;
+          if (canShoot && (!isHumanControlled || Math.random() < dt * 0.45)) {
+            const shootProb = isHome ? 0.85 : diff.shootChance * 2.4;
+            if (Math.random() < dt * shootProb) {
+              const aimY = goalCenterY + (Math.random() - 0.5) * (isHome ? 110 : diff.shootAccuracy);
+              Combat.shoot(match, p, attackGoalX, aimY, 0.78 + diff.level * 0.25);
+              return;
+            }
+          }
+
+          if (!isHumanControlled && p.cooldown <= 0) {
+            const passProb = isHome ? 0.75 : diff.passChance * 1.35;
+            if (Math.random() < dt * passProb) {
+              Combat.pass(match, p, Math.random() < 0.5);
+              return;
+            }
+          }
+
+          // 상대 골대 방향으로 전진 드리블 (약간의 좌우 컷인 포함)
+          const cutInY = goalCenterY + Math.sin(match.clock * 1.4 + p.animPhase) * 140;
+          const dribbleY = goalCenterY * 0.55 + cutInY * 0.25 + (p.homeY - goalCenterY) * 0.2;
+          this.steerToward(p, attackGoalX, dribbleY, baseSpeed * (isHome ? 1.0 : 1.12), dt);
+          return;
+        }
+
+        // 공을 소유하지 않은 경우: 팀 내 가장 가까운 선수는 압박, 나머지는 포메이션 오프셋 복귀
+        const teammates = match.players.filter(m => m.team === p.team && m.slotPos !== 'GK');
+        const owner = b.ownerId ? match.players.find(m => m.id === b.ownerId) : null;
+
+        // 무주공(루즈볼) 상황: 양 팀 모두 가장 가까운 선수들이 공을 향해 달려듦
+        if (!owner) {
+          const chasers = [...teammates]
+            .sort((a, b2) => Math.hypot(a.x - b.x, a.y - b.y) - Math.hypot(b2.x - b.x, b2.y - b.y))
+            .slice(0, 2);
+          if (chasers.includes(p)) {
+            this.steerToward(p, b.x, b.y, baseSpeed * 1.05, dt);
+            return;
+          }
+        }
+
+        // 우리 팀이 공을 소유했을 때: 공격수·미드필더는 상대 진영으로 전진 침투하여 공격 전개
+        if (owner && owner.team === p.team) {
+          const dirX = isHome ? 1 : -1;
+          const attackBias = ['LW', 'ST', 'RW'].includes(p.slotPos) ? 0.42 : ['CM', 'LM', 'RM'].includes(p.slotPos) ? 0.28 : 0.14;
+          const targetX = Math.max(
+            isHome ? CONFIG.PITCH_W * 0.24 : CONFIG.PITCH_W * 0.10,
+            Math.min(
+              isHome ? CONFIG.PITCH_W * 0.94 : CONFIG.PITCH_W * 0.76,
+              owner.x + dirX * (CONFIG.PITCH_W * attackBias) + (p.homeX - CONFIG.PITCH_W * 0.5) * 0.24
+            )
+          );
+          const laneSpread = (p.homeY - CONFIG.PITCH_H / 2) * 0.82;
+          const targetY = Math.max(90, Math.min(CONFIG.PITCH_H - 90, CONFIG.PITCH_H / 2 + laneSpread));
+          this.steerToward(p, targetX, targetY, baseSpeed * 0.98, dt);
+          return;
+        }
+
+        // 상대 팀 선수가 공을 들고 있을 때: 위협도(골대 근접도)에 맞춰 최소 인원(1~2명, 박스 근처 최대 3명)만 추격 및 태클
+        if (owner && owner.team !== p.team) {
+          const ownGoalX = isHome ? 0 : CONFIG.PITCH_W;
+          const distOwnerToGoal = Math.hypot(owner.x - ownGoalX, owner.y - CONFIG.PITCH_H / 2);
+          const maxTrackers = distOwnerToGoal < 520 ? 3 : distOwnerToGoal < 950 ? 2 : 1;
+
+          const defRoleScore = m => (['CB', 'LB', 'RB', 'CDM'].includes(m.slotPos) ? -140 : 0);
+          const trackers = [...teammates]
+            .sort((a, b2) => (Math.hypot(a.x - owner.x, a.y - owner.y) + defRoleScore(a)) - (Math.hypot(b2.x - owner.x, b2.y - owner.y) + defRoleScore(b2)))
+            .slice(0, maxTrackers);
+
+          const trackIdx = trackers.indexOf(p);
+          if (trackIdx !== -1) {
+            const distToOwner = Math.hypot(p.x - owner.x, p.y - owner.y);
+            const spreadAngle = (trackIdx - (maxTrackers - 1) / 2) * 0.45;
+            const standOff = trackIdx === 0 ? 28 : 88;
+            const tx = Math.max(110, Math.min(CONFIG.PITCH_W - 110, owner.x + Math.cos(spreadAngle) * standOff));
+            const ty = Math.max(70, Math.min(CONFIG.PITCH_H - 70, owner.y + Math.sin(spreadAngle) * standOff));
+            this.steerToward(p, tx, ty, baseSpeed * (trackIdx === 0 ? 1.02 : 0.92), dt);
+
+            // 근접 시 수비수 AI 태클 시도 (홈팀은 조작 선수와 겹치지 않도록 보조, 원정 AI는 난이도에 맞춰 태클)
+            const tackleRange = CONFIG.PLAYER_RADIUS * 3.2;
+            const canTackle = p.cooldown <= 0 && distToOwner <= tackleRange && (!isHome || p !== match.activeP1);
+            const tackleRate = isHome ? 1.8 : diff.tackleChance * 1.85;
+            if (canTackle && Math.random() < dt * tackleRate) {
+              Combat.tackle(match, p);
+            }
+            return;
+          }
+        }
+
+        const shiftX = (b.x - CONFIG.PITCH_W / 2) * 0.36;
+        const shiftY = (b.y - CONFIG.PITCH_H / 2) * 0.28;
+        const tx = Math.max(120, Math.min(CONFIG.PITCH_W - 120, p.homeX + shiftX));
+        const ty = Math.max(80, Math.min(CONFIG.PITCH_H - 80, p.homeY + shiftY));
+        this.steerToward(p, tx, ty, baseSpeed * 0.88, dt);
+      }
+    };
+
+    // =========================================================================
+    // 14. RENDERER: Three.js 3D 경기장, 골대, 조명, 선수 & 공
+    // =========================================================================
+    const Renderer = {
+      scene: null,
+      camera: null,
+      renderer: null,
+      worldGroup: null,
+      playerMeshes: new Map(),
+      ballGroup: null,
+      aimLine: null,
+      particlePoints: null,
+      ready: false,
+      init() {
+        if (this.ready || typeof THREE === 'undefined') return;
+        const canvas = document.getElementById('pitch-canvas');
+        this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+        this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+        this.renderer.shadowMap.enabled = true;
+        this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+        this.scene = new THREE.Scene();
+        this.scene.background = new THREE.Color('#070d18');
+        this.scene.fog = new THREE.FogExp2('#070d18', 0.00024);
+
+        this.camera = new THREE.PerspectiveCamera(44, canvas.width / Math.max(1, canvas.height), 10, 9000);
+        this.worldGroup = new THREE.Group();
+        this.scene.add(this.worldGroup);
+
+        // 조명 (환경광 + 경기장 투광 조명 + 그림자)
+        const hemi = new THREE.HemisphereLight('#cfe8ff', '#163822', 0.75);
+        this.scene.add(hemi);
+
+        const dirLight = new THREE.DirectionalLight('#ffffff', 1.05);
+        dirLight.position.set(CONFIG.PITCH_W * 0.35, 1900, CONFIG.PITCH_H * 0.25);
+        dirLight.castShadow = true;
+        dirLight.shadow.mapSize.width = 2048;
+        dirLight.shadow.mapSize.height = 2048;
+        const d = 1750;
+        dirLight.shadow.camera.left = -d;
+        dirLight.shadow.camera.right = d;
+        dirLight.shadow.camera.top = d;
+        dirLight.shadow.camera.bottom = -d;
+        dirLight.shadow.camera.near = 200;
+        dirLight.shadow.camera.far = 4800;
+        dirLight.target.position.set(CONFIG.PITCH_W / 2, 0, CONFIG.PITCH_H / 2);
+        this.scene.add(dirLight);
+        this.scene.add(dirLight.target);
+
+        this.buildStadium();
+        this.buildBallMesh();
+        this.buildAimLine();
+        this.ready = true;
+      },
+      buildStadium() {
+        // 외곽 스탠드 바닥
+        const standGeo = new THREE.BoxGeometry(CONFIG.PITCH_W + 1200, 120, CONFIG.PITCH_H + 1100);
+        const standMat = new THREE.MeshStandardMaterial({ color: '#111827', roughness: 0.9 });
+        const stand = new THREE.Mesh(standGeo, standMat);
+        stand.position.set(CONFIG.PITCH_W / 2, -62, CONFIG.PITCH_H / 2);
+        stand.receiveShadow = true;
+        this.worldGroup.add(stand);
+
+        // 잔디 스트라이프 캔버스 텍스처
+        const texCanvas = document.createElement('canvas');
+        texCanvas.width = 1024;
+        texCanvas.height = 664;
+        const tctx = texCanvas.getContext('2d');
+        const stripes = 14;
+        for (let i = 0; i < stripes; i++) {
+          tctx.fillStyle = i % 2 === 0 ? '#1f7a3e' : '#1b6d37';
+          tctx.fillRect((texCanvas.width / stripes) * i, 0, texCanvas.width / stripes + 1, texCanvas.height);
+        }
+        tctx.strokeStyle = 'rgba(255,255,255,0.88)';
+        tctx.lineWidth = 8;
+        tctx.strokeRect(12, 12, texCanvas.width - 24, texCanvas.height - 24);
+        tctx.beginPath();
+        tctx.moveTo(texCanvas.width / 2, 12);
+        tctx.lineTo(texCanvas.width / 2, texCanvas.height - 12);
+        tctx.stroke();
+        tctx.beginPath();
+        tctx.arc(texCanvas.width / 2, texCanvas.height / 2, 92, 0, Math.PI * 2);
+        tctx.stroke();
+
+        const pitchTex = new THREE.CanvasTexture(texCanvas);
+        const pitchGeo = new THREE.BoxGeometry(CONFIG.PITCH_W, 8, CONFIG.PITCH_H);
+        const pitchMat = new THREE.MeshStandardMaterial({ map: pitchTex, roughness: 0.82 });
+        const pitch = new THREE.Mesh(pitchGeo, pitchMat);
+        pitch.position.set(CONFIG.PITCH_W / 2, -4, CONFIG.PITCH_H / 2);
+        pitch.receiveShadow = true;
+        this.worldGroup.add(pitch);
+
+        // 양쪽 3D 골대
+        const goalMat = new THREE.MeshStandardMaterial({ color: '#f8fafc', metalness: 0.25, roughness: 0.35 });
+        const postH = 128;
+        const halfGoal = CONFIG.GOAL_W / 2;
+        const midZ = CONFIG.PITCH_H / 2;
+        [-1, 1].forEach(side => {
+          const gx = side === -1 ? 0 : CONFIG.PITCH_W;
+          const depthX = side === -1 ? -CONFIG.GOAL_DEPTH : CONFIG.GOAL_DEPTH;
+          const backX = gx + depthX;
+
+          // 좌/우 골포스트 (수직)
+          const postGeo = new THREE.CylinderGeometry(5, 5, postH, 12);
+          const p1 = new THREE.Mesh(postGeo, goalMat);
+          p1.position.set(gx, postH / 2, midZ - halfGoal);
+          const p2 = new THREE.Mesh(postGeo, goalMat);
+          p2.position.set(gx, postH / 2, midZ + halfGoal);
+
+          // 후면 수직 기둥
+          const b1 = new THREE.Mesh(postGeo, goalMat);
+          b1.position.set(backX, postH / 2, midZ - halfGoal);
+          const b2 = new THREE.Mesh(postGeo, goalMat);
+          b2.position.set(backX, postH / 2, midZ + halfGoal);
+
+          // 상단 크로스바 (Z축 방향: 골대 폭)
+          const barGeo = new THREE.CylinderGeometry(5, 5, CONFIG.GOAL_W + 10, 12);
+          barGeo.rotateX(Math.PI / 2);
+          const bar = new THREE.Mesh(barGeo, goalMat);
+          bar.position.set(gx, postH, midZ);
+
+          // 후면 상단 가로대 (Z축 방향)
+          const backBar = new THREE.Mesh(barGeo, goalMat);
+          backBar.position.set(backX, postH, midZ);
+
+          // 상단·하단 깊이 프레임 (X축 방향: 골대 깊이)
+          const depthGeo = new THREE.CylinderGeometry(4.5, 4.5, Math.abs(depthX) + 8, 12);
+          depthGeo.rotateZ(Math.PI / 2);
+          const topDepthL = new THREE.Mesh(depthGeo, goalMat);
+          topDepthL.position.set(gx + depthX / 2, postH, midZ - halfGoal);
+          const topDepthR = new THREE.Mesh(depthGeo, goalMat);
+          topDepthR.position.set(gx + depthX / 2, postH, midZ + halfGoal);
+          const botDepthL = new THREE.Mesh(depthGeo, goalMat);
+          botDepthL.position.set(gx + depthX / 2, 4.5, midZ - halfGoal);
+          const botDepthR = new THREE.Mesh(depthGeo, goalMat);
+          botDepthR.position.set(gx + depthX / 2, 4.5, midZ + halfGoal);
+
+          // 골망 (후면 + 양옆 + 상단)
+          const netMat = new THREE.MeshBasicMaterial({ color: '#e2e8f0', wireframe: true, transparent: true, opacity: 0.34 });
+          const backNet = new THREE.Mesh(new THREE.PlaneGeometry(CONFIG.GOAL_W, postH, 10, 6), netMat);
+          backNet.position.set(backX, postH / 2, midZ);
+          backNet.rotation.y = side === -1 ? Math.PI / 2 : -Math.PI / 2;
+
+          const sideNetGeo = new THREE.PlaneGeometry(Math.abs(depthX), postH, 4, 6);
+          const sideNetL = new THREE.Mesh(sideNetGeo, netMat);
+          sideNetL.position.set(gx + depthX / 2, postH / 2, midZ - halfGoal);
+          const sideNetR = new THREE.Mesh(sideNetGeo, netMat);
+          sideNetR.position.set(gx + depthX / 2, postH / 2, midZ + halfGoal);
+
+          const topNetGeo = new THREE.PlaneGeometry(Math.abs(depthX), CONFIG.GOAL_W, 4, 10);
+          const topNet = new THREE.Mesh(topNetGeo, netMat);
+          topNet.position.set(gx + depthX / 2, postH, midZ);
+          topNet.rotation.x = Math.PI / 2;
+
+          this.worldGroup.add(p1, p2, b1, b2, bar, backBar, topDepthL, topDepthR, botDepthL, botDepthR, backNet, sideNetL, sideNetR, topNet);
+        });
+      },
+      buildBallMesh() {
+        const g = new THREE.Group();
+        const sphere = new THREE.Mesh(
+          new THREE.SphereGeometry(CONFIG.BALL_RADIUS * 1.35, 18, 18),
+          new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.35 })
+        );
+        sphere.castShadow = true;
+        g.add(sphere);
+
+        const shadow = new THREE.Mesh(
+          new THREE.CircleGeometry(CONFIG.BALL_RADIUS * 1.5, 16),
+          new THREE.MeshBasicMaterial({ color: '#000000', transparent: true, opacity: 0.42, depthWrite: false })
+        );
+        shadow.rotation.x = -Math.PI / 2;
+        shadow.position.y = 0.6;
+        g.add(shadow);
+
+        this.ballGroup = g;
+        this.scene.add(g);
+      },
+      buildAimLine() {
+        const geo = new THREE.BufferGeometry().setFromPoints([
+          new THREE.Vector3(0, 4, 0),
+          new THREE.Vector3(0, 4, 10)
+        ]);
+        const mat = new THREE.LineBasicMaterial({ color: '#38bdf8' });
+        this.aimLine = new THREE.Line(geo, mat);
+        this.aimLine.visible = false;
+        this.scene.add(this.aimLine);
+      },
+      ensurePlayerMesh(p, match) {
+        if (this.playerMeshes.has(p.id)) return this.playerMeshes.get(p.id);
+        const team = p.team === 'home' ? match.homeTeam : match.awayTeam;
+        const jerseyColor = p.slotPos === 'GK' ? '#eab308' : team.primary;
+
+        const root = new THREE.Group();
+        const body = new THREE.Mesh(
+          new THREE.CylinderGeometry(14, 17, 46, 12),
+          new THREE.MeshStandardMaterial({ color: jerseyColor, roughness: 0.55 })
+        );
+        body.position.y = 28;
+        body.castShadow = true;
+        root.add(body);
+
+        const head = new THREE.Mesh(
+          new THREE.SphereGeometry(11, 12, 12),
+          new THREE.MeshStandardMaterial({ color: '#fed7aa', roughness: 0.6 })
+        );
+        head.position.y = 62;
+        head.castShadow = true;
+        root.add(head);
+
+        const ring = new THREE.Mesh(
+          new THREE.RingGeometry(22, 29, 24),
+          new THREE.MeshBasicMaterial({ color: '#34d399', side: THREE.DoubleSide, transparent: true, opacity: 0.9 })
+        );
+        ring.rotation.x = -Math.PI / 2;
+        ring.position.y = 1.5;
+        ring.name = 'marker';
+        ring.visible = false;
+        root.add(ring);
+
+        this.scene.add(root);
+        this.playerMeshes.set(p.id, root);
+        return root;
+      },
+      projectToWorld(sx, sy, canvas) {
+        if (!this.ready) return Camera.screenToWorld(sx, sy, canvas);
+        const rect = canvas.getBoundingClientRect();
+        const ndc = new THREE.Vector2((sx / Math.max(1, rect.width)) * 2 - 1, -(sy / Math.max(1, rect.height)) * 2 + 1);
+        const raycaster = new THREE.Raycaster();
+        raycaster.setFromCamera(ndc, this.camera);
+        const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+        const hit = new THREE.Vector3();
+        if (raycaster.ray.intersectPlane(plane, hit)) {
+          return { x: hit.x, y: hit.z };
+        }
+        return { x: CONFIG.PITCH_W / 2, y: CONFIG.PITCH_H / 2 };
+      },
+      draw(match) {
+        this.init();
+        const canvas = document.getElementById('pitch-canvas');
+        if (!this.ready) return;
+
+        if (this.renderer.domElement.width !== canvas.width || this.renderer.domElement.height !== canvas.height) {
+          this.renderer.setSize(canvas.width, canvas.height, false);
+          this.camera.aspect = canvas.width / Math.max(1, canvas.height);
+          this.camera.updateProjectionMatrix();
+        }
+
+        const shakeX = Camera.shake > 0 ? (Math.random() - 0.5) * Camera.shake * 2.2 : 0;
+        const shakeY = Camera.shake > 0 ? (Math.random() - 0.5) * Camera.shake * 2.2 : 0;
+        const camDistZ = Camera.goalFocusTimer > 0 ? 780 : 1080;
+        const camHeight = Camera.goalFocusTimer > 0 ? 640 : 880;
+
+        this.camera.position.set(Camera.x + shakeX, camHeight + shakeY, Camera.y + camDistZ);
+        this.camera.lookAt(Camera.x, 0, Camera.y);
+
+        const activeIds = new Set(match.players.map(p => p.id));
+        for (const [id, mesh] of this.playerMeshes.entries()) {
+          if (!activeIds.has(id)) {
+            this.scene.remove(mesh);
+            this.playerMeshes.delete(id);
+          }
+        }
+
+        for (const p of match.players) {
+          const mesh = this.ensurePlayerMesh(p, match);
+          const bob = Math.abs(Math.sin(p.animPhase)) * 4;
+          mesh.position.set(p.x, p.tackleTimer > 0 ? -8 : bob, p.y);
+          mesh.rotation.y = -p.facing + Math.PI / 2;
+          const marker = mesh.getObjectByName('marker');
+          if (marker) marker.visible = p === match.activeP1;
+        }
+
+        // 공은 항상 지면(y = radius)에 유지
+        const b = match.ball;
+        const ballR = CONFIG.BALL_RADIUS * 1.35;
+        this.ballGroup.position.set(b.x, ballR, b.y);
+        this.ballGroup.children[0].rotation.z -= (b.vx * 0.016);
+        // 마우스 패스/스루/슈팅 조준선 (3D)
+        if (match.activeP1 && match.ball.ownerId === match.activeP1.id && !GameState.paused) {
+          const target = this.projectToWorld(Input.mouse.x, Input.mouse.y, canvas);
+          const posAttr = this.aimLine.geometry.getAttribute('position');
+          const holdSec = Input.mouse.down ? (performance.now() - Input.mouse.downTime) / 1000 : 0;
+          const isFullPower = holdSec >= 0.55;
+          const aimColor = isFullPower ? '#ef4444' : holdSec >= 0.22 ? '#facc15' : '#34d399';
+
+          // 빨간색 줄을 골대-골대로 잇지 않고 공에서 커서 방향으로만 표시
+          posAttr.setXYZ(0, b.x, 12, b.y);
+          posAttr.setXYZ(1, target.x, 12, target.y);
+          posAttr.needsUpdate = true;
+          this.aimLine.material.color.set(aimColor);
+          this.aimLine.visible = true;
+        } else {
+          this.aimLine.visible = false;
+        }
+
+        this.renderer.render(this.scene, this.camera);
+      }
+    };
+
+    // =========================================================================
+    // 11. INPUT CONTROL FOR ACTIVE PLAYERS (1P 자동 전환 & Shift 전환)
+    // =========================================================================
+    function applyHumanControl(match, dt) {
+      const selectClosest = team => {
+        const candidates = match.players.filter(p => p.team === team && p.slotPos !== 'GK');
+        return AI.closestToBall(candidates, match.ball) || match.players.find(p => p.team === team);
+      };
+
+      const selectActive = (team, prevActive) => {
+        // 태클 모션 중인 선수가 있으면 잠깐 유지
+        if (prevActive && prevActive.team === team && prevActive.tackleTimer > 0 && match.players.includes(prevActive)) {
+          return prevActive;
+        }
+        // 공 소유 여부와 관계없이 항상 공과 가장 가까운 아군 필드 플레이어로 전환
+        const closest = selectClosest(team);
+        if (closest) return closest;
+        const owner = match.ball.ownerId ? match.players.find(p => p.id === match.ball.ownerId) : null;
+        if (owner && owner.team === team) return owner;
+        return match.players.find(p => p.team === team);
+      };
+
+      const prevActive = match.activeP1;
+      // R / Shift 키 입력 시 즉시 공과 가장 가까운 선수로 재전환
+      if (Input.consume('r') || Input.consume('shift')) {
+        match.activeP1 = selectClosest('home');
+      } else {
+        match.activeP1 = selectActive('home', match.activeP1);
+      }
+
+      if (match.activeP1 && prevActive && match.activeP1 !== prevActive && match.ball.ownerId !== match.activeP1.id) {
+        match.switchFlashTimer = 0.25;
+      } else if (match.switchFlashTimer > 0) {
+        match.switchFlashTimer = Math.max(0, match.switchFlashTimer - dt);
+      }
+
+      // P1 조작 (WASD + 보조 방향키, Shift 전환, CapsLock 질주, E/Q/L/Space)
+      if (match.activeP1) {
+        const p = match.activeP1;
+        let mx = 0, my = 0;
+        if (Input.keys.has('w') || Input.keys.has('arrowup')) my -= 1;
+        if (Input.keys.has('s') || Input.keys.has('arrowdown')) my += 1;
+        if (Input.keys.has('a') || Input.keys.has('arrowleft')) mx -= 1;
+        if (Input.keys.has('d') || Input.keys.has('arrowright')) mx += 1;
+        const len = Math.hypot(mx, my);
+        if (len > 0) {
+          const sprint = Input.keys.has('capslock') && p.staminaCur > 10 ? 1.32 : 1.0;
+          if (sprint > 1) p.staminaCur = Math.max(0, p.staminaCur - dt * 14);
+          else p.staminaCur = Math.min(100, p.staminaCur + dt * 6);
+          const sp = (180 + p.pace * 1.8) * sprint;
+          p.vx += (mx / len) * sp * dt * 8.5;
+          p.vy += (my / len) * sp * dt * 8.5;
+          p.facing = Math.atan2(my / len, mx / len);
+        } else {
+          p.staminaCur = Math.min(100, p.staminaCur + dt * 8);
+        }
+        if (Input.consume('e')) Combat.pass(match, p, false);
+        if (Input.consume('q')) Combat.pass(match, p, true);
+        if (Input.mouse.clicked && match.ball.ownerId === p.id) {
+          const canvas = document.getElementById('pitch-canvas');
+          const worldTarget = Renderer.projectToWorld(Input.mouse.x, Input.mouse.y, canvas);
+          const holdSec = Math.max(0, (performance.now() - Input.mouse.downTime) / 1000);
+          const power = Math.min(1.65, 0.25 + holdSec * 1.85);
+          Combat.shoot(match, p, worldTarget.x, worldTarget.y, power);
+        }
+        if (Input.consume('l') || Input.consume(' ')) Combat.tackle(match, p);
+      }
+      // 태클 키 입력 시 공과 가장 가까운 수비수/필드 선수로도 즉시 태클 시도 가능
+      if (Input.consume('l') || Input.consume(' ')) {
+        const tackler = selectClosest('home') || match.activeP1;
+        if (tackler) {
+          match.activeP1 = tackler;
+          Combat.tackle(match, tackler);
+        }
+      }
+    }
+
+    // =========================================================================
+    // 12. MATCH: 경기 진행, 전·후반 5분, 골/세트피스, 결과 저장
+    // =========================================================================
+    const Match = {
+      start(homeId, awayId, opts = {}) {
+        const homeTeam = GameState.data.teams[homeId];
+        const awayTeam = GameState.data.teams[awayId];
+        const players = [
+          ...buildMatchPlayers(homeTeam, 'home'),
+          ...buildMatchPlayers(awayTeam, 'away')
+        ];
+        GameState.lastContext = {
+          homeId, awayId,
+          mode: opts.mode || 'friendly',
+          leagueIdx: opts.leagueIdx,
+          tournamentRound: opts.tournamentRound,
+          tournamentMatchIdx: opts.tournamentMatchIdx
+        };
+        GameState.mode = opts.mode || 'friendly';
+        GameState.paused = false;
+
+        GameState.match = {
+          homeId, awayId,
+          homeTeam, awayTeam,
+          players,
+          ball: Ball.create(),
+          score: { home: 0, away: 0 },
+          half: 1, // 1 = 전반 5분, 2 = 후반 5분
+          clock: 0,
+          phase: 'kickoff', // 'kickoff' | 'playing' | 'goal' | 'halftime' | 'fulltime'
+          phaseTimer: 1.5,
+          lastGoalSide: null,
+          activeP1: null,
+          stats: {
+            home: { shots: 0, passes: 0, tackles: 0, possessionTicks: 0 },
+            away: { shots: 0, passes: 0, tackles: 0, possessionTicks: 0 }
+          }
+        };
+        Camera.x = CONFIG.PITCH_W / 2;
+        Camera.y = CONFIG.PITCH_H / 2;
+        showBanner('KICK OFF · 1ST HALF', 1600);
+        setScreen('playing');
+      },
+      resetPositions(match) {
+        match.players.forEach(p => {
+          p.x = p.homeX;
+          p.y = p.homeY;
+          p.vx = 0; p.vy = 0;
+          p.cooldown = 0; p.tackleTimer = 0;
+        });
+        match.ball = Ball.create();
+      },
+      onGoal(match, scorerSide) {
+        match.score[scorerSide]++;
+        match.phase = 'goal';
+        match.phaseTimer = 2.8;
+        match.lastGoalSide = scorerSide === 'home' ? 'left' : 'right';
+        Camera.goalFocusTimer = 2.6;
+        Camera.shake = 14;
+        Effects.spawnBurst(match.ball.x, match.ball.y, scorerSide === 'home' ? '#10b981' : '#38bdf8', 36);
+        showBanner(`GOAL! ${scorerSide === 'home' ? match.homeTeam.name : match.awayTeam.name}`, 2600);
+      },
+      restartSetPiece(match, type, team, x, y) {
+        match.ball.ownerId = null;
+        match.ball.x = x;
+        match.ball.y = y;
+        match.ball.z = 0;
+        match.ball.vx = 0; match.ball.vy = 0; match.ball.vz = 0;
+        match.ball.lastTouchTeam = team;
+        const kicker = AI.closestToBall(match.players.filter(p => p.team === team && p.slotPos !== 'GK'), match.ball);
+        if (kicker) {
+          kicker.x = x; kicker.y = y;
+          const targetX = team === 'home' ? CONFIG.PITCH_W * 0.65 : CONFIG.PITCH_W * 0.35;
+          const dx = targetX - x;
+          const dy = CONFIG.PITCH_H / 2 + (Math.random() - 0.5) * 320 - y;
+          const d = Math.hypot(dx, dy) || 1;
+          match.ball.vx = (dx / d) * 360;
+          match.ball.vy = (dy / d) * 360;
+        }
+        showBanner(type === 'corner' ? 'CORNER KICK' : type === 'goalkick' ? 'GOAL KICK' : 'THROW-IN', 1100);
+      },
+      update(match, dt) {
+        if (GameState.paused) return;
+
+        if (match.phase === 'kickoff' || match.phase === 'goal') {
+          match.phaseTimer -= dt;
+          if (match.phaseTimer <= 0) {
+            if (match.phase === 'goal') this.resetPositions(match);
+            match.phase = 'playing';
+          }
+          Camera.update(match, dt);
+          Effects.update(dt);
+          return;
+        }
+
+        if (match.phase === 'halftime') {
+          match.phaseTimer -= dt;
+          if (match.phaseTimer <= 0) {
+            match.half = 2;
+            match.clock = 0;
+            this.resetPositions(match);
+            match.phase = 'kickoff';
+            match.phaseTimer = 1.4;
+            showBanner('2ND HALF KICK OFF', 1600);
+          }
+          return;
+        }
+
+        if (match.phase === 'playing') {
+          match.clock += dt;
+          if (match.clock >= CONFIG.HALF_DURATION_SEC) {
+            if (match.half === 1) {
+              match.phase = 'halftime';
+              match.phaseTimer = 3.0;
+              showBanner('HALF TIME', 2800);
+              return;
+            } else {
+              match.phase = 'fulltime';
+              this.finishMatch(match);
+              return;
+            }
+          }
+
+          applyHumanControl(match, dt);
+          for (const p of match.players) {
+            const isManualMove = p === match.activeP1 && (
+              Input.keys.has('w') || Input.keys.has('arrowup') ||
+              Input.keys.has('s') || Input.keys.has('arrowdown') ||
+              Input.keys.has('a') || Input.keys.has('arrowleft') ||
+              Input.keys.has('d') || Input.keys.has('arrowright')
+            );
+            if (!isManualMove) AI.updatePlayer(p, match, dt);
+            updatePlayerPhysics(p, match, dt);
+          }
+          Ball.update(match, dt);
+        }
+
+        Camera.update(match, dt);
+        Effects.update(dt);
+      },
+      finishMatch(match) {
+        const ctx = GameState.lastContext;
+        GameState.difficulty.matchesPlayed++;
+        if (ctx.mode === 'friendly' && match.score.home > match.score.away) {
+          GameState.difficulty.friendlyWins++;
+        }
+        if (ctx.mode === 'league') League.recordResult(match);
+        if (ctx.mode === 'tournament') Tournament.recordResult(match);
+        renderResultScreen(match);
+        setScreen('result');
+      }
+    };
+
+    // =========================================================================
+    // 13. LEAGUE & TOURNAMENT
+    // =========================================================================
+    const League = {
+      ensure() {
+        if (GameState.league) return;
+        const ids = Object.keys(GameState.data.teams);
+        const table = {};
+        ids.forEach(id => table[id] = { id, p: 0, w: 0, d: 0, l: 0, gf: 0, ga: 0, pts: 0 });
+        const fixtures = [];
+        for (let i = 0; i < ids.length; i++) {
+          for (let j = i + 1; j < ids.length; j++) {
+            fixtures.push({ home: ids[i], away: ids[j], played: false, score: null });
+          }
+        }
+        GameState.league = { userTeam: ids[0], table, fixtures, current: 0 };
+      },
+      recordResult(match) {
+        this.ensure();
+        const f = GameState.league.fixtures[GameState.lastContext.leagueIdx];
+        if (!f || f.played) return;
+        f.played = true;
+        const hs = match.score.home, as = match.score.away;
+        f.score = [hs, as];
+        const ht = GameState.league.table[f.home];
+        const at = GameState.league.table[f.away];
+        ht.p++; at.p++;
+        ht.gf += hs; ht.ga += as;
+        at.gf += as; at.ga += hs;
+        if (hs > as) { ht.w++; ht.pts += 3; at.l++; }
+        else if (as > hs) { at.w++; at.pts += 3; ht.l++; }
+        else { ht.d++; at.d++; ht.pts += 1; at.pts += 1; }
+      }
+    };
+
+    const Tournament = {
+      ensure(userTeamId) {
+        const ids = Object.keys(GameState.data.teams).slice(0, 8);
+        const pairs = [];
+        for (let i = 0; i < ids.length; i += 2) {
+          pairs.push({ home: ids[i], away: ids[i + 1], winner: null, score: null });
+        }
+        GameState.tournament = {
+          userTeam: userTeamId || ids[0],
+          round: 0, // 0: 8강, 1: 4강, 2: 결승
+          rounds: [pairs, [], []],
+          champion: null
+        };
+      },
+      recordResult(match) {
+        const t = GameState.tournament;
+        if (!t) return;
+        const r = GameState.lastContext.tournamentRound;
+        const idx = GameState.lastContext.tournamentMatchIdx;
+        const m = t.rounds[r][idx];
+        if (!m || m.winner) return;
+        const hs = match.score.home, as = match.score.away;
+        m.score = [hs, as];
+        m.winner = hs === as ? (Math.random() < 0.5 ? m.home : m.away) : (hs > as ? m.home : m.away);
+        this.advanceIfReady();
+      },
+      advanceIfReady() {
+        const t = GameState.tournament;
+        if (!t) return;
+        const cur = t.rounds[t.round] || [];
+        if (!cur.length || !cur.every(m => m.winner)) return;
+        if (t.round === 2) {
+          t.champion = cur[0].winner;
+          return;
+        }
+        const nextRound = [];
+        for (let i = 0; i < cur.length; i += 2) {
+          nextRound.push({ home: cur[i].winner, away: cur[i + 1].winner, winner: null, score: null });
+        }
+        t.round++;
+        t.rounds[t.round] = nextRound;
+      }
+    };
+
+    // =========================================================================
+    // 15. UI: 메뉴, 명단, 포메이션, 리그, 토너먼트, HUD
+    // =========================================================================
+    let bannerTimer = null;
+    function showBanner(text, ms = 1600) {
+      const el = document.getElementById('hud-banner');
+      const txt = document.getElementById('hud-banner-text');
+      txt.textContent = text;
+      el.classList.remove('hidden');
+      clearTimeout(bannerTimer);
+      bannerTimer = setTimeout(() => el.classList.add('hidden'), ms);
+    }
+
+    function setScreen(name) {
+      GameState.screen = name;
+      const overlay = document.getElementById('ui-overlay');
+      const screens = ['main','mode-select','squad','formation','league','tournament','pause','result'];
+      screens.forEach(s => {
+        document.getElementById(`screen-${s}`).classList.toggle('hidden', s !== name);
+      });
+      const isPlaying = name === 'playing';
+      overlay.classList.toggle('hidden', isPlaying);
+      document.getElementById('hud-top').classList.toggle('hidden', !isPlaying);
+      document.getElementById('hud-bottom').classList.toggle('hidden', !isPlaying);
+
+      if (name === 'mode-select') populateModeSelect();
+      if (name === 'squad') populateSquadScreen();
+      if (name === 'formation') populateFormationScreen();
+      if (name === 'league') populateLeagueScreen();
+      if (name === 'tournament') populateTournamentScreen();
+    }
+
+    function populateTeamSelect(selectEl, selectedId) {
+      const teams = Object.values(GameState.data.teams);
+      selectEl.innerHTML = teams.map(t => `<option value="${t.id}" ${t.id === selectedId ? 'selected' : ''}>${t.name}</option>`).join('');
+    }
+
+    function populateModeSelect() {
+      const hSel = document.getElementById('select-home-team');
+      const aSel = document.getElementById('select-away-team');
+      populateTeamSelect(hSel, GameState.lastContext.homeId);
+      populateTeamSelect(aSel, GameState.lastContext.awayId);
+      const updateSum = () => {
+        const ht = GameState.data.teams[hSel.value];
+        const at = GameState.data.teams[aSel.value];
+        document.getElementById('home-team-summary').textContent = `포메이션 ${ht.formation} · 선수 ${ht.roster.length}명`;
+        document.getElementById('away-team-summary').textContent = `포메이션 ${at.formation} · 선수 ${at.roster.length}명`;
+      };
+      hSel.onchange = updateSum;
+      aSel.onchange = updateSum;
+      updateSum();
+    }
+
+    function populateSquadScreen() {
+      const sel = document.getElementById('squad-team-select');
+      populateTeamSelect(sel, sel.value || GameState.lastContext.homeId);
+      const team = GameState.data.teams[sel.value];
+      document.getElementById('squad-count').textContent = team.roster.length;
+
+      const calcOverall = p => Math.round((p.pace + p.shooting + p.passing + p.defending + p.stamina) / 5);
+      const formatStatLine = p =>
+        `속도 ${p.pace} · 슈팅 ${p.shooting} · 패스 ${p.passing} · 수비 ${p.defending} · 체력 ${p.stamina}`;
+
+      const list = document.getElementById('squad-list');
+      list.innerHTML = team.roster.map((p, idx) => `
+        <div class="flex flex-wrap items-center justify-between gap-2 bg-slate-800/80 px-3 py-2 rounded-lg text-xs">
+          <div>
+            <span class="font-bold text-emerald-300 mr-1.5">${idx < 11 ? '선발' : '후보'}</span>
+            <span class="font-bold text-white">${p.name}</span>
+            <span class="text-slate-400 ml-1">${p.pos}</span>
+            <span class="ml-2 px-1.5 py-0.5 rounded bg-slate-900/90 text-amber-300 font-bold">OVR ${calcOverall(p)}</span>
+          </div>
+          <div class="flex items-center gap-2">
+            <span class="text-slate-300">${formatStatLine(p)}</span>
+            <button data-release="${idx}" class="px-2 py-1 rounded bg-rose-500/20 text-rose-300 hover:bg-rose-500/40">방출</button>
+          </div>
+        </div>
+      `).join('');
+
+      list.querySelectorAll('[data-release]').forEach(btn => {
+        btn.onclick = () => {
+          if (team.roster.length <= 11) {
+            showBanner('최소 11명의 선수가 필요합니다.', 1500);
+            return;
+          }
+          const idx = Number(btn.dataset.release);
+          const [released] = team.roster.splice(idx, 1);
+          GameState.data.freeAgents.push(released);
+          saveData();
+          populateSquadScreen();
+        };
+      });
+
+      const faList = document.getElementById('fa-list');
+      faList.innerHTML = GameState.data.freeAgents.map((p, idx) => `
+        <div class="flex items-center justify-between bg-slate-800/80 px-2.5 py-2 rounded-lg text-xs">
+          <div>
+            <div class="font-bold text-white">${p.name} <span class="text-sky-300">${p.pos}</span> <span class="text-amber-300 ml-1">OVR ${calcOverall(p)}</span></div>
+            <div class="text-[10px] text-slate-400">속도 ${p.pace} · 슈팅 ${p.shooting} · 패스 ${p.passing} · 수비 ${p.defending} · 체력 ${p.stamina}</div>
+          </div>
+          <button data-sign="${idx}" class="px-2 py-1 rounded bg-emerald-500/25 text-emerald-300 hover:bg-emerald-500/45">영입</button>
+        </div>
+      `).join('');
+
+      faList.querySelectorAll('[data-sign]').forEach(btn => {
+        btn.onclick = () => {
+          const idx = Number(btn.dataset.sign);
+          const [signed] = GameState.data.freeAgents.splice(idx, 1);
+          team.roster.push(signed);
+          saveData();
+          populateSquadScreen();
+        };
+      });
+      sel.onchange = populateSquadScreen;
+    }
+
+    function populateFormationScreen() {
+      const teamSel = document.getElementById('formation-team-select');
+      const presetSel = document.getElementById('formation-preset-select');
+      populateTeamSelect(teamSel, teamSel.value || GameState.lastContext.homeId);
+      const team = GameState.data.teams[teamSel.value];
+      presetSel.value = team.formation;
+
+      const preview = document.getElementById('formation-pitch-preview');
+      const slots = CONFIG.FORMATIONS[team.formation] || CONFIG.FORMATIONS['4-3-3'];
+      preview.innerHTML = slots.map((s, i) => {
+        const p = team.roster[i] || { name: '-', pos: s.pos };
+        return `
+          <div style="left:${s.x * 100}%;top:${s.y * 100}%;" class="absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center">
+            <div class="w-8 h-8 rounded-full bg-slate-950/90 border-2 border-white flex items-center justify-center text-[10px] font-black">${s.pos}</div>
+            <div class="text-[10px] font-bold bg-slate-950/75 px-1.5 rounded mt-0.5 whitespace-nowrap">${p.name}</div>
+          </div>
+        `;
+      }).join('');
+
+      teamSel.onchange = populateFormationScreen;
+      presetSel.onchange = () => {
+        team.formation = presetSel.value;
+        saveData();
+        populateFormationScreen();
+      };
+    }
+
+    function populateLeagueScreen() {
+      League.ensure();
+      const l = GameState.league;
+      const uSel = document.getElementById('league-user-team');
+      populateTeamSelect(uSel, l.userTeam);
+      uSel.onchange = () => { l.userTeam = uSel.value; };
+
+      const rows = Object.values(l.table).sort((a, b) => b.pts - a.pts || (b.gf - b.ga) - (a.gf - a.ga) || b.gf - a.gf);
+      document.getElementById('league-table-body').innerHTML = rows.map((r, i) => {
+        const t = GameState.data.teams[r.id];
+        const isUser = r.id === l.userTeam;
+        return `
+          <tr class="${isUser ? 'bg-emerald-500/15 font-bold' : ''}">
+            <td class="py-2 px-3">${i + 1}</td>
+            <td class="py-2 px-3">${t.name}</td>
+            <td class="py-2 px-2 text-center">${r.p}</td>
+            <td class="py-2 px-2 text-center">${r.w}</td>
+            <td class="py-2 px-2 text-center">${r.d}</td>
+            <td class="py-2 px-2 text-center">${r.l}</td>
+            <td class="py-2 px-2 text-center">${r.gf - r.ga >= 0 ? '+' : ''}${r.gf - r.ga}</td>
+            <td class="py-2 px-3 text-right text-emerald-300">${r.pts}</td>
+          </tr>
+        `;
+      }).join('');
+
+      const nextIdx = l.fixtures.findIndex(f => !f.played);
+      const nextEl = document.getElementById('league-next-match');
+      if (nextIdx >= 0) {
+        const f = l.fixtures[nextIdx];
+        nextEl.textContent = `다음 경기 (${nextIdx + 1}/${l.fixtures.length}): ${GameState.data.teams[f.home].name} vs ${GameState.data.teams[f.away].name}`;
+        document.getElementById('btn-league-play-next').onclick = () => {
+          Match.start(f.home, f.away, { mode: 'league', leagueIdx: nextIdx });
+        };
+      } else {
+        nextEl.textContent = '리그 시즌 종료! 최종 우승: ' + GameState.data.teams[rows[0].id].name;
+      }
+    }
+
+    function populateTournamentScreen() {
+      if (!GameState.tournament) Tournament.ensure(GameState.lastContext.homeId);
+      const t = GameState.tournament;
+      const uSel = document.getElementById('tournament-user-team');
+      populateTeamSelect(uSel, t.userTeam);
+      uSel.onchange = () => { t.userTeam = uSel.value; };
+
+      const labels = ['8강', '준결승', '결승'];
+      const bracket = document.getElementById('tournament-bracket');
+      bracket.innerHTML = [0, 1, 2].map(r => {
+        const matches = t.rounds[r] || [];
+        return `
+          <div class="rounded-xl bg-slate-900/80 border border-white/10 p-3 space-y-2">
+            <div class="text-xs font-extrabold text-amber-300 uppercase">${labels[r]}</div>
+            ${matches.length ? matches.map(m => `
+              <div class="p-2 rounded-lg bg-slate-800/85 text-xs space-y-1">
+                <div class="flex justify-between ${m.winner === m.home ? 'text-emerald-300 font-bold' : ''}">
+                  <span>${GameState.data.teams[m.home].name}</span><span>${m.score ? m.score[0] : '-'}</span>
+                </div>
+                <div class="flex justify-between ${m.winner === m.away ? 'text-emerald-300 font-bold' : ''}">
+                  <span>${GameState.data.teams[m.away].name}</span><span>${m.score ? m.score[1] : '-'}</span>
+                </div>
+              </div>
+            `).join('') : '<div class="text-xs text-slate-500">대기 중</div>'}
+          </div>
+        `;
+      }).join('');
+
+      document.getElementById('tournament-champion').textContent =
+        t.champion ? `🏆 토너먼트 우승: ${GameState.data.teams[t.champion].name}` : '';
+
+      document.getElementById('btn-tournament-play').onclick = () => {
+        if (t.champion) return;
+        const cur = t.rounds[t.round];
+        const idx = cur.findIndex(m => !m.winner);
+        if (idx < 0) return;
+        const m = cur[idx];
+        Match.start(m.home, m.away, { mode: 'tournament', tournamentRound: t.round, tournamentMatchIdx: idx });
+      };
+    }
+
+    function renderResultScreen(match) {
+      const hs = match.score.home, as = match.score.away;
+      document.getElementById('result-score').textContent = `${hs} : ${as}`;
+      document.getElementById('result-headline').textContent =
+        hs > as ? `${match.homeTeam.name} 승리` : as > hs ? `${match.awayTeam.name} 승리` : '무승부';
+      document.getElementById('result-sub').textContent = `${match.homeTeam.name} vs ${match.awayTeam.name} · 전·후반 각 5분`;
+      document.getElementById('stat-shots').textContent = `${match.stats.home.shots} - ${match.stats.away.shots}`;
+      document.getElementById('stat-passes').textContent = `${match.stats.home.passes} - ${match.stats.away.passes}`;
+      document.getElementById('stat-tackles').textContent = `${match.stats.home.tackles} - ${match.stats.away.tackles}`;
+    }
+
+    function updateHUD(match) {
+      document.getElementById('hud-home-name').textContent = match.homeTeam.name;
+      document.getElementById('hud-away-name').textContent = match.awayTeam.name;
+      document.getElementById('hud-home-swatch').style.background = match.homeTeam.primary;
+      document.getElementById('hud-away-swatch').style.background = match.awayTeam.primary;
+      document.getElementById('hud-home-score').textContent = match.score.home;
+      document.getElementById('hud-away-score').textContent = match.score.away;
+      document.getElementById('hud-period').textContent = match.half === 1 ? '1H' : '2H';
+      const sec = Math.min(CONFIG.HALF_DURATION_SEC, Math.floor(match.clock));
+      const mm = String(Math.floor(sec / 60)).padStart(2, '0');
+      const ss = String(sec % 60).padStart(2, '0');
+      document.getElementById('hud-clock').textContent = `${mm}:${ss}`;
+
+      const p1 = match.activeP1;
+      const holdSec = Input.mouse.down ? (performance.now() - Input.mouse.downTime) / 1000 : 0;
+      const chargeLabel = Input.mouse.down
+        ? (holdSec >= 0.55 ? ' · 풀파워 슛!' : holdSec >= 0.22 ? ' · 강슛 차징' : ' · 슛 준비')
+        : '';
+      document.getElementById('hud-active-p1').textContent = p1 ? `P1: ${p1.slotPos}${chargeLabel}` : 'P1: -';
+      document.getElementById('hud-stamina-bar').textContent = p1 ? `체력 ${Math.round(p1.staminaCur)}%` : '';
+    }
+
+    function togglePause() {
+      GameState.paused = !GameState.paused;
+      document.getElementById('screen-pause').classList.toggle('hidden', !GameState.paused);
+      document.getElementById('ui-overlay').classList.toggle('hidden', !GameState.paused);
+    }
+
+    // =========================================================================
+    // 16. EVENT WIRING & GAME LOOP
+    // =========================================================================
+    function bindEvents() {
+      document.querySelectorAll('[data-nav]').forEach(btn => {
+        btn.onclick = () => setScreen(btn.dataset.nav);
+      });
+      document.getElementById('btn-controls-help').onclick = () => {
+        document.getElementById('controls-box').classList.toggle('hidden');
+      };
+      document.getElementById('btn-reset-save').onclick = () => {
+        localStorage.removeItem(CONFIG.STORAGE_KEY);
+        GameState.data = createDefaultTeams();
+        GameState.league = null;
+        GameState.tournament = null;
+        showBanner('데이터가 초기화되었습니다.', 1600);
+      };
+      document.getElementById('btn-start-friendly').onclick = () => {
+        const hId = document.getElementById('select-home-team').value;
+        const aId = document.getElementById('select-away-team').value;
+        Match.start(hId, aId, { mode: 'friendly' });
+      };
+      document.getElementById('btn-pause').onclick = togglePause;
+      document.getElementById('btn-resume').onclick = togglePause;
+      document.getElementById('btn-restart-match').onclick = () => {
+        GameState.paused = false;
+        Match.start(GameState.lastContext.homeId, GameState.lastContext.awayId, GameState.lastContext);
+      };
+      document.getElementById('btn-quit-match').onclick = () => {
+        GameState.paused = false;
+        GameState.match = null;
+        setScreen('main');
+      };
+      document.getElementById('btn-result-rematch').onclick = () => {
+        Match.start(GameState.lastContext.homeId, GameState.lastContext.awayId, GameState.lastContext);
+      };
+      document.getElementById('btn-result-continue').onclick = () => {
+        if (GameState.lastContext.mode === 'league') setScreen('league');
+        else if (GameState.lastContext.mode === 'tournament') setScreen('tournament');
+        else setScreen('mode-select');
+      };
+      document.getElementById('btn-league-reset').onclick = () => {
+        GameState.league = null;
+        populateLeagueScreen();
+      };
+      document.getElementById('btn-tournament-reset').onclick = () => {
+        Tournament.ensure(GameState.lastContext.homeId);
+        populateTournamentScreen();
+      };
+    }
+
+    function resizeCanvas() {
+      const canvas = document.getElementById('pitch-canvas');
+      const topH = document.getElementById('hud-top').classList.contains('hidden') ? 0 : document.getElementById('hud-top').offsetHeight;
+      canvas.width = window.innerWidth;
+      canvas.height = Math.max(300, window.innerHeight - topH);
+    }
+
+    let lastTime = performance.now();
+    function loop(now) {
+      const dt = Math.min(0.05, (now - lastTime) / 1000);
+      lastTime = now;
+
+      resizeCanvas();
+      if (GameState.match) {
+        Match.update(GameState.match, dt);
+        Renderer.draw(GameState.match);
+        updateHUD(GameState.match);
+      } else {
+        // 배경 데모 피치
+        const demo = {
+          homeTeam: GameState.data.teams.seoul,
+          awayTeam: GameState.data.teams.busan,
+          players: [
+            ...buildMatchPlayers(GameState.data.teams.seoul, 'home'),
+            ...buildMatchPlayers(GameState.data.teams.busan, 'away')
+          ],
+          ball: Ball.create(),
+          activeP1: null
+        };
+        Camera.x = CONFIG.PITCH_W / 2;
+        Camera.y = CONFIG.PITCH_H / 2;
+        Camera.zoom = Math.max(document.getElementById('pitch-canvas').width / (CONFIG.PITCH_W * 1.15), document.getElementById('pitch-canvas').height / (CONFIG.PITCH_H * 1.15));
+        Renderer.draw(demo);
+      }
+
+      Input.clearFrame();
+      requestAnimationFrame(loop);
+    }
+
+    window.addEventListener('DOMContentLoaded', () => {
+      GameState.data = loadData();
+      Input.init();
+      bindEvents();
+      setScreen('main');
+      requestAnimationFrame(loop);
+    });
+  })();
+  </script>
+</body>
+</html>
