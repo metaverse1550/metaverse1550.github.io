@@ -1,0 +1,1372 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>미스터리 학교 상담실</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700;900&display=swap');
+
+    :root {
+      --bg-void: #07090f;
+      --panel-bg: rgba(13, 18, 30, 0.92);
+      --panel-border: rgba(148, 163, 184, 0.22);
+      --accent-amber: #f59e0b;
+      --accent-crimson: #ef4444;
+      --accent-cyan: #38bdf8;
+      --accent-emerald: #10b981;
+    }
+
+    * {
+      box-sizing: border-box;
+      user-select: none;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: var(--bg-void);
+      color: #e2e8f0;
+      font-family: 'Noto Sans KR', system-ui, -apple-system, sans-serif;
+    }
+
+    #game-canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      cursor: crosshair;
+    }
+
+    .glass-panel {
+      background: var(--panel-bg);
+      backdrop-filter: blur(12px);
+      border: 1px solid var(--panel-border);
+      border-radius: 16px;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.65);
+    }
+
+    .btn-mystery {
+      border-radius: 12px;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      background: linear-gradient(180deg, rgba(30, 41, 59, 0.95), rgba(15, 23, 42, 0.98));
+      box-shadow: 0 6px 0 rgba(2, 6, 23, 0.9), 0 10px 20px rgba(0, 0, 0, 0.45);
+      transition: transform 0.12s ease, box-shadow 0.12s ease, border-color 0.18s ease, background 0.18s ease;
+    }
+
+    .btn-mystery:hover:not(:disabled) {
+      transform: translateY(-2px);
+      border-color: rgba(245, 158, 11, 0.65);
+      background: linear-gradient(180deg, rgba(51, 65, 85, 0.95), rgba(30, 41, 59, 0.98));
+    }
+
+    .btn-mystery:active:not(:disabled) {
+      transform: translateY(3px);
+      box-shadow: 0 2px 0 rgba(2, 6, 23, 0.9);
+    }
+
+    .btn-mystery:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+
+    .scanline {
+      background: linear-gradient(
+        to bottom,
+        rgba(255, 255, 255, 0) 0%,
+        rgba(255, 255, 255, 0.025) 50%,
+        rgba(255, 255, 255, 0) 100%
+      );
+      background-size: 100% 6px;
+      pointer-events: none;
+    }
+
+    @keyframes toastSlide {
+      0% { opacity: 0; transform: translateY(-14px) scale(0.96); }
+      15% { opacity: 1; transform: translateY(0) scale(1); }
+      85% { opacity: 1; transform: translateY(0) scale(1); }
+      100% { opacity: 0; transform: translateY(-10px) scale(0.97); }
+    }
+
+    .toast-anim {
+      animation: toastSlide 3.4s ease forwards;
+    }
+
+    .custom-scroll::-webkit-scrollbar {
+      width: 6px;
+    }
+    .custom-scroll::-webkit-scrollbar-track {
+      background: rgba(15, 23, 42, 0.5);
+      border-radius: 999px;
+    }
+    .custom-scroll::-webkit-scrollbar-thumb {
+      background: rgba(148, 163, 184, 0.35);
+      border-radius: 999px;
+    }
+  </style>
+</head>
+<body>
+  <!-- 메인 2.5D 캔버스 -->
+  <canvas id="game-canvas"></canvas>
+  <div class="fixed inset-0 scanline z-10"></div>
+
+  <!-- 상단 HUD -->
+  <div id="hud" class="hidden fixed top-0 left-0 right-0 z-20 p-3 sm:p-4 pointer-events-none flex flex-wrap items-start justify-between gap-2">
+    <div class="glass-panel px-3.5 py-2.5 pointer-events-auto flex flex-wrap items-center gap-3 sm:gap-4">
+      <div>
+        <div class="text-[11px] uppercase tracking-wider text-amber-400/90 font-bold" id="hud-zone">복도</div>
+        <div class="text-sm sm:text-base font-bold text-slate-100" id="hud-time">1일차 · 아침 (08:30)</div>
+      </div>
+      <div class="h-7 w-px bg-slate-700/80"></div>
+      <div class="text-xs sm:text-sm">
+        <span class="text-slate-400">담당:</span>
+        <span class="font-semibold text-sky-300" id="hud-teacher">한도현 선생님</span>
+      </div>
+      <div class="h-7 w-px bg-slate-700/80 hidden sm:block"></div>
+      <div class="text-xs sm:text-sm hidden sm:block">
+        <span class="text-slate-400">비밀 해명:</span>
+        <span class="font-bold text-emerald-400" id="hud-secrets">0 / 3</span>
+        <span class="text-slate-500 mx-1">·</span>
+        <span class="text-slate-400">단서:</span>
+        <span class="font-bold text-amber-300" id="hud-clues">0 / 6</span>
+      </div>
+    </div>
+
+    <div class="flex items-center gap-2 pointer-events-auto">
+      <button onclick="UI.toggleModal('clues')" class="btn-mystery px-3 py-2 text-xs sm:text-sm font-semibold text-amber-200">
+        단서 기록장 <span id="badge-clues" class="ml-1 text-amber-400">0</span>
+      </button>
+      <button onclick="UI.toggleModal('students')" class="btn-mystery px-3 py-2 text-xs sm:text-sm font-semibold text-sky-200">
+        학생 목록
+      </button>
+      <button onclick="UI.toggleModal('pause')" class="btn-mystery px-3 py-2 text-xs sm:text-sm font-semibold text-slate-200">
+        메뉴 (ESC)
+      </button>
+    </div>
+  </div>
+
+  <!-- 단서 수집 / 알림 토스트 -->
+  <div id="toast-container" class="fixed top-20 left-1/2 -translate-x-1/2 z-40 flex flex-col items-center gap-2 pointer-events-none w-[92vw] max-w-md"></div>
+
+  <!-- 상호작용 프롬프트 -->
+  <div id="interact-prompt" class="hidden fixed bottom-20 left-1/2 -translate-x-1/2 z-20 glass-panel px-4 py-2.5 text-sm text-slate-100 flex items-center gap-2.5 pointer-events-none">
+    <span class="px-2 py-0.5 rounded bg-amber-500/20 border border-amber-400/50 text-amber-300 font-bold text-xs">E</span>
+    <span id="interact-text">조사하기</span>
+  </div>
+
+  <!-- 하단 조작 가이드 & 모바일 패드 -->
+  <div id="controls-bar" class="hidden fixed bottom-3 left-1/2 -translate-x-1/2 z-20 glass-panel px-3.5 py-1.5 text-[11px] sm:text-xs text-slate-300 flex items-center gap-3 pointer-events-none whitespace-nowrap">
+    <span><b>WASD</b> 이동</span>
+    <span><b>Shift</b> 달리기</span>
+    <span><b>마우스 드래그</b> 시점 회전</span>
+    <span><b>E</b> 상호작용</span>
+    <span><b>ESC</b> 메뉴</span>
+  </div>
+
+  <!-- 메인 메뉴 -->
+  <div id="screen-menu" class="fixed inset-0 z-30 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm">
+    <div class="glass-panel w-full max-w-xl p-6 sm:p-8 text-center">
+      <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-amber-500/15 border border-amber-400/30 text-amber-300 text-xs font-bold mb-4">
+        2.5D 미스터리 상담 시뮬레이션
+      </div>
+      <h1 class="text-3xl sm:text-4xl font-black tracking-tight text-slate-50 mb-2">
+        미스터리 학교 상담실
+      </h1>
+      <p class="text-sm text-slate-400 mb-6 leading-relaxed">
+        어둠이 내려앉은 학교에서 학생들의 고민을 듣고 숨겨진 비밀을 밝혀내세요.<br/>
+        교실, 복도, 옥상, 창고, 지하실에 흩어진 단서와 증언의 모순이 진실을 가리킵니다.
+      </p>
+
+      <div class="mb-6 text-left glass-panel p-4 bg-slate-900/60">
+        <label class="block text-xs font-bold text-slate-300 mb-2">선생님 프로필 설정</label>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <input id="input-teacher-name" type="text" maxlength="14" value="한도현" placeholder="선생님 이름"
+            class="w-full px-3 py-2 rounded-lg bg-slate-950/80 border border-slate-700 text-sm text-slate-100 focus:outline-none focus:border-amber-400" />
+          <select id="select-teacher-style" class="w-full px-3 py-2 rounded-lg bg-slate-950/80 border border-slate-700 text-sm text-slate-100 focus:outline-none focus:border-amber-400">
+            <option value="coat">남성 · 어두운 코트</option>
+            <option value="cardigan">여성 · 차분한 가디건</option>
+            <option value="suit">중성 · 정갈한 수트</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="flex flex-col sm:flex-row gap-3 justify-center">
+        <button onclick="GAME.startNew()" class="btn-mystery px-6 py-3 text-sm font-bold text-amber-300 flex-1">
+          새 상담 시작
+        </button>
+        <button id="btn-continue" onclick="GAME.continueGame()" class="btn-mystery px-6 py-3 text-sm font-bold text-sky-300 flex-1">
+          이어하기
+        </button>
+      </div>
+      <div id="save-summary" class="mt-4 text-xs text-slate-400"></div>
+    </div>
+  </div>
+
+  <!-- 상담 대화창 -->
+  <div id="modal-dialogue" class="hidden fixed inset-0 z-30 flex items-end justify-center p-3 sm:p-6 bg-slate-950/55">
+    <div class="glass-panel w-full max-w-3xl p-4 sm:p-6">
+      <div class="flex items-start gap-4 mb-4">
+        <canvas id="portrait-canvas" width="96" height="96" class="w-20 h-20 sm:w-24 sm:h-24 rounded-2xl border border-slate-600/70 bg-slate-900 shrink-0"></canvas>
+        <div class="flex-1 min-w-0">
+          <div class="flex flex-wrap items-center gap-2 mb-1">
+            <span id="dialogue-speaker" class="text-lg font-black text-amber-300">학생 이름</span>
+            <span id="dialogue-role" class="text-xs px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 border border-slate-700">2학년 3반</span>
+            <span id="dialogue-emotion" class="text-xs px-2 py-0.5 rounded-full bg-sky-500/15 text-sky-300 border border-sky-500/30">긴장</span>
+          </div>
+          <p id="dialogue-text" class="text-sm sm:text-base text-slate-100 leading-relaxed min-h-[3.5rem]"></p>
+        </div>
+      </div>
+
+      <div id="dialogue-choices" class="space-y-2 max-h-56 overflow-y-auto custom-scroll pr-1"></div>
+
+      <div class="mt-4 flex items-center justify-between text-xs text-slate-400">
+        <span id="dialogue-hint">선택지에 따라 상담 진행도와 비밀 해금이 달라집니다.</span>
+        <button onclick="DIALOGUE.close()" class="btn-mystery px-3.5 py-1.5 text-slate-200 font-semibold">상담 종료</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 단서 기록장 모달 -->
+  <div id="modal-clues" class="hidden fixed inset-0 z-30 flex items-center justify-center p-4 bg-slate-950/70">
+    <div class="glass-panel w-full max-w-2xl max-h-[82vh] flex flex-col p-5 sm:p-6">
+      <div class="flex items-center justify-between mb-4">
+        <div>
+          <h2 class="text-xl font-black text-amber-300">단서 기록장</h2>
+          <p class="text-xs text-slate-400">수집한 문서, 사진, 물건을 조합해 모순을 찾아내세요.</p>
+        </div>
+        <button onclick="UI.closeAllModals()" class="btn-mystery px-3 py-1.5 text-xs font-bold">닫기</button>
+      </div>
+      <div id="clues-list" class="space-y-3 overflow-y-auto custom-scroll pr-1 flex-1"></div>
+    </div>
+  </div>
+
+  <!-- 학생 정보 목록 모달 -->
+  <div id="modal-students" class="hidden fixed inset-0 z-30 flex items-center justify-center p-4 bg-slate-950/70">
+    <div class="glass-panel w-full max-w-2xl max-h-[82vh] flex flex-col p-5 sm:p-6">
+      <div class="flex items-center justify-between mb-4">
+        <div>
+          <h2 class="text-xl font-black text-sky-300">학생 상담 기록</h2>
+          <p class="text-xs text-slate-400">시간대별로 학생들의 위치가 달라집니다. 모든 비밀을 밝혀내세요.</p>
+        </div>
+        <button onclick="UI.closeAllModals()" class="btn-mystery px-3 py-1.5 text-xs font-bold">닫기</button>
+      </div>
+      <div id="students-list" class="space-y-3 overflow-y-auto custom-scroll pr-1 flex-1"></div>
+    </div>
+  </div>
+
+  <!-- 일시정지 / 메뉴 모달 -->
+  <div id="modal-pause" class="hidden fixed inset-0 z-30 flex items-center justify-center p-4 bg-slate-950/75">
+    <div class="glass-panel w-full max-w-md p-6 text-center">
+      <h2 class="text-2xl font-black text-slate-100 mb-2">일시정지</h2>
+      <p class="text-xs text-slate-400 mb-5">진행 상황을 저장하거나 엔딩 판정을 확인할 수 있습니다.</p>
+      <div class="space-y-2.5">
+        <button onclick="UI.closeAllModals()" class="btn-mystery w-full py-2.5 text-sm font-bold text-slate-100">계속하기</button>
+        <button onclick="SAVE.save(); UI.toast('진행 상황이 저장되었습니다.', 'emerald');" class="btn-mystery w-full py-2.5 text-sm font-bold text-emerald-300">저장하기</button>
+        <button onclick="ENDING.triggerEvaluation()" class="btn-mystery w-full py-2.5 text-sm font-bold text-amber-300">현재 시점 진상 보고 (엔딩)</button>
+        <button onclick="GAME.startNew()" class="btn-mystery w-full py-2.5 text-sm font-bold text-rose-300">처음부터 다시 시작</button>
+        <button onclick="GAME.returnToMenu()" class="btn-mystery w-full py-2.5 text-sm font-bold text-slate-400">메인 메뉴로</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 엔딩 화면 -->
+  <div id="screen-ending" class="hidden fixed inset-0 z-40 flex items-center justify-center p-4 bg-slate-950/90 backdrop-blur-md">
+    <div class="glass-panel w-full max-w-2xl p-6 sm:p-8 text-center">
+      <div id="ending-badge" class="inline-block px-3 py-1 rounded-full text-xs font-bold mb-3 border">엔딩</div>
+      <h2 id="ending-title" class="text-3xl font-black text-slate-50 mb-3">엔딩 제목</h2>
+      <p id="ending-body" class="text-sm sm:text-base text-slate-300 leading-relaxed mb-6 whitespace-pre-line"></p>
+      <div id="ending-stats" class="grid grid-cols-3 gap-3 mb-6 text-xs"></div>
+      <div class="flex flex-col sm:flex-row gap-3 justify-center">
+        <button onclick="GAME.startNew()" class="btn-mystery px-6 py-3 text-sm font-bold text-amber-300">새로 시작</button>
+        <button onclick="GAME.returnToMenu()" class="btn-mystery px-6 py-3 text-sm font-bold text-slate-200">메인 메뉴</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    /* =========================================================================
+       CONFIG: 게임 설정 및 상수
+       ========================================================================= */
+    const CONFIG = {
+      SAVE_KEY: 'mystery_school_counseling_save_v1',
+      MAX_DAYS: 2,
+      TIME_SLOTS: [
+        { id: 0, label: '아침', clock: '08:30', ambient: 'rgba(15, 23, 42, 0.35)', light: '#fde68a', fog: 0.25 },
+        { id: 1, label: '점심', clock: '12:40', ambient: 'rgba(15, 23, 42, 0.48)', light: '#bae6fd', fog: 0.38 },
+        { id: 2, label: '방과후', clock: '16:50', ambient: 'rgba(30, 15, 25, 0.62)', light: '#fb923c', fog: 0.56 },
+        { id: 3, label: '심야', clock: '22:15', ambient: 'rgba(4, 7, 16, 0.84)', light: '#60a5fa', fog: 0.78 }
+      ],
+      PLAYER_SPEED: 155,
+      PLAYER_RUN_MULT: 1.65,
+      INTERACT_RADIUS: 66,
+      WORLD_W: 1600,
+      WORLD_H: 1050
+    };
+
+    /* =========================================================================
+       EFFECTS: Web Audio 환경음 및 시각 이펙트
+       ========================================================================= */
+    const EFFECTS = {
+      audioCtx: null,
+      particles: [],
+      initAudio() {
+        try {
+          if (!this.audioCtx) {
+            const AudioCtx = window.AudioContext || window.webkitAudioContext;
+            this.audioCtx = new AudioCtx();
+          }
+          if (this.audioCtx.state === 'suspended') {
+            this.audioCtx.resume();
+          }
+        } catch (e) {
+          // 오디오 미지원 환경 무시
+        }
+      },
+      playTone(freq = 220, duration = 0.16, type = 'sine', gainVal = 0.05) {
+        if (!this.audioCtx) return;
+        try {
+          const now = this.audioCtx.currentTime;
+          const osc = this.audioCtx.createOscillator();
+          const gain = this.audioCtx.createGain();
+          osc.type = type;
+          osc.frequency.setValueAtTime(freq, now);
+          gain.gain.setValueAtTime(gainVal, now);
+          gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+          osc.connect(gain);
+          gain.connect(this.audioCtx.destination);
+          osc.start(now);
+          osc.stop(now + duration);
+        } catch (e) {}
+      },
+      playClueSound() {
+        this.playTone(523.25, 0.14, 'triangle', 0.06);
+        setTimeout(() => this.playTone(783.99, 0.25, 'sine', 0.05), 110);
+      },
+      playStepSound(running = false) {
+        this.playTone(running ? 130 : 95, 0.045, 'triangle', 0.018);
+      },
+      spawnDust(x, y, count = 6, color = 'rgba(226,232,240,0.45)') {
+        for (let i = 0; i < count; i++) {
+          this.particles.push({
+            x, y,
+            vx: (Math.random() - 0.5) * 45,
+            vy: -Math.random() * 35 - 10,
+            life: 0.5 + Math.random() * 0.5,
+            maxLife: 1.0,
+            size: 2 + Math.random() * 3,
+            color
+          });
+        }
+      },
+      update(dt) {
+        for (let i = this.particles.length - 1; i >= 0; i--) {
+          const p = this.particles[i];
+          p.x += p.vx * dt;
+          p.y += p.vy * dt;
+          p.life -= dt;
+          if (p.life <= 0) this.particles.splice(i, 1);
+        }
+      },
+      draw(ctx, cam) {
+        for (const p of this.particles) {
+          const alpha = Math.max(0, p.life / p.maxLife);
+          const screen = CAMERA.worldToScreen(p.x, p.y, cam);
+          ctx.fillStyle = p.color;
+          ctx.globalAlpha = alpha * 0.7;
+          ctx.beginPath();
+          ctx.arc(screen.x, screen.y, p.size, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.globalAlpha = 1;
+      }
+    };
+
+    /* =========================================================================
+       MAP: 학교 맵, 구역, 충돌체, 조사 오브젝트
+       ========================================================================= */
+    const MAP = {
+      zones: [
+        { id: 'corridor', name: '복도', x: 420, y: 380, w: 760, h: 240, floor: '#1e293b', wall: '#0f172a', accent: '#64748b', locked: false },
+        { id: 'classroom', name: '교실', x: 80, y: 80, w: 520, h: 300, floor: '#27272a', wall: '#18181b', accent: '#d97706', locked: false },
+        { id: 'rooftop', name: '옥상', x: 640, y: 60, w: 540, h: 280, floor: '#1e293b', wall: '#334155', accent: '#38bdf8', locked: false },
+        { id: 'storage', name: '창고', x: 1220, y: 260, w: 300, h: 360, floor: '#292524', wall: '#1c1917', accent: '#a16207', locked: false },
+        { id: 'basement', name: '지하실', x: 480, y: 660, w: 640, h: 310, floor: '#111827', wall: '#030712', accent: '#ef4444', locked: true, unlockNote: '방과후 이후 또는 단서 2개 수집 시 개방' }
+      ],
+      objects: [
+        { id: 'obj_locker', zone: 'classroom', name: '뒷문 사물함', x: 165, y: 155, w: 54, h: 34, clueId: 'clue_note', timeCost: 1, desc: '찢어진 상담 예약 메모가 끼워져 있다.' },
+        { id: 'obj_chalkboard', zone: 'classroom', name: '칠판 낙서', x: 430, y: 125, w: 96, h: 28, clueId: 'clue_photo', timeCost: 1, desc: '지워지지 않은 분필 뒤에서 오래된 사진이 떨어진다.' },
+        { id: 'obj_fence', zone: 'rooftop', name: '철망 끝 벤치', x: 1050, y: 145, w: 68, h: 34, clueId: 'clue_key', timeCost: 1, desc: '녹슨 지하실 열쇠와 붉은 리본이 묶여 있다.' },
+        { id: 'obj_box', zone: 'storage', name: '봉인된 목상자', x: 1380, y: 360, w: 60, h: 46, clueId: 'clue_ledger', timeCost: 1, desc: '학생회 출입 장부가 들어 있다.' },
+        { id: 'obj_projector', zone: 'basement', name: '고장난 영사기', x: 650, y: 780, w: 62, h: 42, clueId: 'clue_tape', timeCost: 1, desc: '누군가 녹음한 심야 방송 테이프가 남아 있다.' },
+        { id: 'obj_altar', zone: 'basement', name: '기록 보관함', x: 960, y: 810, w: 66, h: 46, clueId: 'clue_letter', timeCost: 1, desc: '교장실로 향하려던 미발송 편지다.' }
+      ],
+      isBasementUnlocked(state) {
+        return state.clues.length >= 2 || state.timeSlot >= 2 || state.day >= 2 || state.basementUnlocked;
+      },
+      isPointWalkable(x, y, state) {
+        if (x < 40 || x > CONFIG.WORLD_W - 40 || y < 40 || y > CONFIG.WORLD_H - 40) return false;
+        const basementOpen = this.isBasementUnlocked(state);
+        for (const z of this.zones) {
+          if (z.id === 'basement' && !basementOpen) continue;
+          if (x >= z.x + 16 && x <= z.x + z.w - 16 && y >= z.y + 16 && y <= z.y + z.h - 16) {
+            return true;
+          }
+        }
+        return false;
+      },
+      getZoneAt(x, y) {
+        for (const z of this.zones) {
+          if (x >= z.x && x <= z.x + z.w && y >= z.y && y <= z.y + z.h) return z;
+        }
+        return this.zones[0];
+      }
+    };
+
+    /* =========================================================================
+       CLUE: 단서 데이터 및 기록 시스템
+       ========================================================================= */
+    const CLUE = {
+      defs: {
+        clue_note: {
+          id: 'clue_note',
+          title: '찢어진 상담 예약 메모',
+          zone: '교실',
+          summary: '“22시 이후 지하실에 내려가지 마. 지훈이가 거기 있었어.” — 서연의 필체와 유사하다.'
+        },
+        clue_photo: {
+          id: 'clue_photo',
+          title: '빛바랜 단체사진',
+          zone: '교실',
+          summary: '작년 축제 사진. 세 학생이 함께 웃고 있지만, 유나의 얼굴만 짙게 그어져 있다.'
+        },
+        clue_key: {
+          id: 'clue_key',
+          title: '녹슨 지하실 열쇠',
+          zone: '옥상',
+          summary: '옥상 철망 옆에 숨겨져 있었다. 지훈이 “난 옥상에만 있었다”고 말한 것과 어긋난다.'
+        },
+        clue_ledger: {
+          id: 'clue_ledger',
+          title: '학생회 출입 장부',
+          zone: '창고',
+          summary: '심야 시간대 창고와 지하실을 오간 기록. 서연의 서명이 반복적으로 등장한다.'
+        },
+        clue_tape: {
+          id: 'clue_tape',
+          title: '심야 방송 녹음 테이프',
+          zone: '지하실',
+          summary: '“유나가 숨긴 건 사고가 아니라, 우리 모두가 약속한 침묵이야.”'
+        },
+        clue_letter: {
+          id: 'clue_letter',
+          title: '미발송 사과 편지',
+          zone: '지하실',
+          summary: '교장실에 제출하려다 멈춘 편지. 진실을 말하면 모두가 퇴학당할 위기였다.'
+        }
+      },
+      collect(clueId) {
+        const state = GAME.state;
+        if (!this.defs[clueId]) return;
+        if (state.clues.includes(clueId)) {
+          UI.toast('이미 기록한 단서입니다.', 'slate');
+          return;
+        }
+        state.clues.push(clueId);
+        EFFECTS.playClueSound();
+        UI.toast(`단서 발견: ${this.defs[clueId].title}`, 'amber');
+        if (MAP.isBasementUnlocked(state) && !state.basementUnlocked) {
+          state.basementUnlocked = true;
+          UI.toast('지하실 통로의 봉인이 풀렸습니다!', 'rose');
+        }
+        UI.refreshHUD();
+      }
+    };
+
+    /* =========================================================================
+       STORY & DIALOGUE: 학생별 스토리 및 선택지 기반 상담
+       ========================================================================= */
+    const STORY = {
+      students: {
+        seoyeon: {
+          id: 'seoyeon',
+          name: '윤서연',
+          className: '2학년 3반 · 반장',
+          hair: '#93c5fd',
+          outfit: '#1d4ed8',
+          secretTitle: '출입 장부의 위조',
+          secretDesc: '심야 출입 기록을 조작해 친구들의 알리바이를 감춰왔다.',
+          trouble: '모두가 나를 믿지만, 밤마다 거울 속 내가 다른 말을 한다.'
+        },
+        jihun: {
+          id: 'jihun',
+          name: '강지훈',
+          className: '2학년 3반 · 방송부',
+          hair: '#fbbf24',
+          outfit: '#b45309',
+          secretTitle: '지하실 열쇠의 행방',
+          secretDesc: '사건 당일 지하실에 내려갔던 사실을 숨기고 옥상에 있었다고 거짓말했다.',
+          trouble: '방송실 마이크에서 누군가 내 이름을 부르는 소리가 들린다.'
+        },
+        yuna: {
+          id: 'yuna',
+          name: '최유나',
+          className: '2학년 1반 · 미술부',
+          hair: '#f472b6',
+          outfit: '#be185d',
+          secretTitle: '미발송 편지의 진실',
+          secretDesc: '사고의 전말을 알고 있었지만, 친구들을 지키기 위해 홀로 죄책감을 떠안았다.',
+          trouble: '교실 그림들이 매일 조금씩 변하고 있다.'
+        }
+      },
+      getSchedulePosition(studentId, timeSlot, day) {
+        const schedules = {
+          seoyeon: [
+            { x: 320, y: 240, zone: '교실' },
+            { x: 760, y: 490, zone: '복도' },
+            { x: 1340, y: 480, zone: '창고' },
+            { x: 820, y: 820, zone: '지하실' }
+          ],
+          jihun: [
+            { x: 820, y: 210, zone: '옥상' },
+            { x: 520, y: 230, zone: '교실' },
+            { x: 960, y: 500, zone: '복도' },
+            { x: 1310, y: 390, zone: '창고' }
+          ],
+          yuna: [
+            { x: 600, y: 500, zone: '복도' },
+            { x: 940, y: 190, zone: '옥상' },
+            { x: 240, y: 250, zone: '교실' },
+            { x: 740, y: 860, zone: '지하실' }
+          ]
+        };
+        const arr = schedules[studentId];
+        const idx = (timeSlot + (day - 1)) % arr.length;
+        return arr[idx];
+      }
+    };
+
+    const DIALOGUE = {
+      currentNpc: null,
+      open(npc) {
+        this.currentNpc = npc;
+        const st = GAME.state.students[npc.id];
+        const info = STORY.students[npc.id];
+        const clues = GAME.state.clues;
+
+        document.getElementById('dialogue-speaker').textContent = info.name;
+        document.getElementById('dialogue-role').textContent = info.className;
+
+        let emotion = '경계';
+        let text = '';
+        const choices = [];
+
+        if (npc.id === 'seoyeon') {
+          if (st.revealed) {
+            emotion = '안도';
+            text = '장부를 조작한 건 맞아요... 하지만 그 기록을 지우지 않았더라면, 이 학교의 사건 자체가 묻혔을 거예요.';
+            choices.push({ label: '지하실 테이프와 함께 진실을 정리한다', action: () => this.finishNote('선생님과 함께 기록을 정리하기로 했다.') });
+          } else if (clues.includes('clue_ledger')) {
+            emotion = '동요';
+            text = '어디서 그 출입 장부를 구하셨죠? 선생님까지 아신다면... 더는 숨길 수 없겠네요.';
+            choices.push({
+              label: '[단서 제시] 장부의 서명을 추궁한다',
+              action: () => this.revealSecret('seoyeon', '서연이 장부 조작 사실을 털어놓으며, 지하실 녹음의 존재를 암시했다.')
+            });
+          } else {
+            emotion = '침착';
+            text = `${info.trouble} 저는 늘 정해진 규칙대로만 움직였어요. 이상한 일은 없었습니다.`;
+            choices.push({ label: '최근 밤에 본 사람이 있는지 묻는다', action: () => this.advanceCounsel('seoyeon', '“복도 끝에서 불빛을 본 것 같아요. 창고 쪽이었을지도요.”') });
+          }
+        } else if (npc.id === 'jihun') {
+          if (st.revealed) {
+            emotion = '후회';
+            text = '미안해요, 선생님. 옥상에 있었다고 거짓말했어요. 열쇠를 떨어뜨린 것도 접니다.';
+            choices.push({ label: '지금이라도 사실대로 말하자고 격려한다', action: () => this.finishNote('지훈이 증언의 모순을 인정했다.') });
+          } else if (clues.includes('clue_key')) {
+            emotion = '당황';
+            text = '그 열쇠가 왜 선생님 손에... 혹시 옥상 벤치에서 주우신 건가요?';
+            choices.push({
+              label: '[단서 제시] 열쇠와 알리바이의 모순을 짚는다',
+              action: () => this.revealSecret('jihun', '지훈이 지하실 출입 사실을 인정하고, 유나가 편지를 남겼다고 고백했다.')
+            });
+          } else {
+            emotion = '회피';
+            text = `${info.trouble} 전 그날 내내 옥상에 있었어요. 지하실은 무서워서 가지도 못해요.`;
+            choices.push({ label: '옥상에서 무엇을 봤는지 묻는다', action: () => this.advanceCounsel('jihun', '“바람 소리밖에 못 들었어요. 아, 철망 근처에 무언가 반짝였죠.”') });
+          }
+        } else if (npc.id === 'yuna') {
+          if (st.revealed) {
+            emotion = '눈물';
+            text = '편지를 숨긴 건 제가 맞아요. 하지만 두 친구가 다치는 게 싫어서... 선생님, 우린 어떻게 되죠?';
+            choices.push({ label: '혼자 떠안지 않아도 된다고 말한다', action: () => this.finishNote('유나의 죄책감을 덜어주고 진실에 한 걸음 다가섰다.') });
+          } else if (clues.includes('clue_letter') || clues.includes('clue_tape')) {
+            emotion = '체념';
+            text = '결국 편지나 테이프를 찾으셨군요... 이제 도망칠 곳은 없네요.';
+            choices.push({
+              label: '[단서 제시] 미발송 편지의 의미를 묻는다',
+              action: () => this.revealSecret('yuna', '유나가 사건의 전말과 친구들을 지키려 했던 이유를 밝혔다.')
+            });
+          } else {
+            emotion = '불안';
+            text = `${info.trouble} 사진 속 얼굴이 지워진 이유... 선생님도 아시게 될 거예요.`;
+            choices.push({ label: '천천히 이야기를 들어주겠다고 한다', action: () => this.advanceCounsel('yuna', '“교실 뒷사물함과 지하실을 꼭 확인해 주세요.”') });
+          }
+        }
+
+        choices.push({
+          label: '조용히 상담을 마친다 (시간 1 소모)',
+          action: () => this.finishNote('짧은 상담을 마쳤다.')
+        });
+
+        document.getElementById('dialogue-emotion').textContent = emotion;
+        document.getElementById('dialogue-text').textContent = text;
+
+        const choicesEl = document.getElementById('dialogue-choices');
+        choicesEl.innerHTML = '';
+        choices.forEach((c) => {
+          const btn = document.createElement('button');
+          btn.className = 'btn-mystery w-full text-left px-4 py-2.5 text-sm text-slate-100';
+          btn.textContent = c.label;
+          btn.onclick = c.action;
+          choicesEl.appendChild(btn);
+        });
+
+        this.drawPortrait(npc.id, emotion);
+        GAME.state.mode = 'dialogue';
+        document.getElementById('modal-dialogue').classList.remove('hidden');
+      },
+      advanceCounsel(studentId, reply) {
+        const st = GAME.state.students[studentId];
+        st.progress = Math.min(3, st.progress + 1);
+        document.getElementById('dialogue-text').textContent = reply;
+        TIME.advance(1);
+        UI.refreshHUD();
+      },
+      revealSecret(studentId, logText) {
+        const st = GAME.state.students[studentId];
+        const info = STORY.students[studentId];
+        st.revealed = true;
+        st.progress = 3;
+        st.notes.push(logText);
+        EFFECTS.playClueSound();
+        UI.toast(`${info.name}의 비밀 해명: ${info.secretTitle}`, 'emerald');
+        TIME.advance(1);
+        UI.refreshHUD();
+        this.close();
+        ENDING.checkAutoUnlock();
+      },
+      finishNote(logText) {
+        if (this.currentNpc) {
+          const st = GAME.state.students[this.currentNpc.id];
+          st.notes.push(logText);
+        }
+        TIME.advance(1);
+        UI.refreshHUD();
+        this.close();
+      },
+      close() {
+        document.getElementById('modal-dialogue').classList.add('hidden');
+        GAME.state.mode = 'playing';
+        this.currentNpc = null;
+      },
+      drawPortrait(studentId, emotion) {
+        const canvas = document.getElementById('portrait-canvas');
+        const ctx = canvas.getContext('2d');
+        const info = STORY.students[studentId];
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+        const grad = ctx.createLinearGradient(0, 0, 0, 96);
+        grad.addColorStop(0, '#1e293b');
+        grad.addColorStop(1, '#090d16');
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, 96, 96);
+
+        // 어깨
+        ctx.fillStyle = info.outfit;
+        ctx.beginPath();
+        ctx.roundRect(18, 64, 60, 34, 16);
+        ctx.fill();
+
+        // 머리
+        ctx.fillStyle = '#fde6d8';
+        ctx.beginPath();
+        ctx.arc(48, 44, 21, 0, Math.PI * 2);
+        ctx.fill();
+
+        // 머리카락
+        ctx.fillStyle = info.hair;
+        ctx.beginPath();
+        ctx.arc(48, 39, 22, Math.PI, Math.PI * 2);
+        ctx.fill();
+
+        // 눈 & 감정
+        ctx.fillStyle = '#0f172a';
+        ctx.beginPath();
+        ctx.arc(40, 46, 2.5, 0, Math.PI * 2);
+        ctx.arc(56, 46, 2.5, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.strokeStyle = '#0f172a';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        if (emotion === '눈물' || emotion === '후회') {
+          ctx.arc(48, 59, 4, Math.PI, 0);
+        } else {
+          ctx.moveTo(42, 56);
+          ctx.lineTo(54, 56);
+        }
+        ctx.stroke();
+      }
+    };
+
+    /* =========================================================================
+       NPC: 학생 배치 및 상호작용
+       ========================================================================= */
+    const NPC = {
+      list: [
+        { id: 'seoyeon', x: 320, y: 240, zone: '교실' },
+        { id: 'jihun', x: 820, y: 210, zone: '옥상' },
+        { id: 'yuna', x: 600, y: 500, zone: '복도' }
+      ],
+      syncSchedule() {
+        const { timeSlot, day } = GAME.state;
+        for (const npc of this.list) {
+          const pos = STORY.getSchedulePosition(npc.id, timeSlot, day);
+          npc.x = pos.x;
+          npc.y = pos.y;
+          npc.zone = pos.zone;
+        }
+      },
+      findNearest(px, py) {
+        let best = null;
+        let bestDist = CONFIG.INTERACT_RADIUS;
+        for (const npc of this.list) {
+          const d = Math.hypot(npc.x - px, npc.y - py);
+          if (d < bestDist) {
+            bestDist = d;
+            best = { type: 'npc', data: npc, label: `${STORY.students[npc.id].name}과 상담하기` };
+          }
+        }
+        for (const obj of MAP.objects) {
+          if (obj.zone === 'basement' && !MAP.isBasementUnlocked(GAME.state)) continue;
+          const d = Math.hypot(obj.x - px, obj.y - py);
+          if (d < bestDist) {
+            bestDist = d;
+            const collected = GAME.state.clues.includes(obj.clueId);
+            best = {
+              type: 'object',
+              data: obj,
+              label: collected ? `${obj.name} (조사 완료)` : `${obj.name} 조사하기`
+            };
+          }
+        }
+        return best;
+      }
+    };
+
+    /* =========================================================================
+       TIME: 하루 시간 관리
+       ========================================================================= */
+    const TIME = {
+      advance(steps = 1) {
+        const s = GAME.state;
+        s.timeSlot += steps;
+        while (s.timeSlot >= CONFIG.TIME_SLOTS.length) {
+          s.timeSlot -= CONFIG.TIME_SLOTS.length;
+          s.day += 1;
+          UI.toast(`${s.day}일차가 시작되었습니다.`, 'sky');
+        }
+        NPC.syncSchedule();
+        if (s.day > CONFIG.MAX_DAYS) {
+          ENDING.triggerEvaluation();
+        }
+      },
+      getLabel() {
+        const s = GAME.state;
+        const slot = CONFIG.TIME_SLOTS[s.timeSlot] || CONFIG.TIME_SLOTS[0];
+        return `${s.day}일차 · ${slot.label} (${slot.clock})`;
+      }
+    };
+
+    /* =========================================================================
+       ENDING: 엔딩 분기 및 판정
+       ========================================================================= */
+    const ENDING = {
+      getRevealedCount() {
+        return Object.values(GAME.state.students).filter((s) => s.revealed).length;
+      },
+      checkAutoUnlock() {
+        const revealed = this.getRevealedCount();
+        const clues = GAME.state.clues.length;
+        if (revealed === 3 && clues >= 4) {
+          this.showEnding('TRUE', '진실 엔딩: 닫히지 않은 상담실',
+            '모든 학생의 비밀과 단서가 하나로 이어졌습니다.\n선생님은 사건을 은폐하는 대신 공식 상담 기록과 녹음 테이프를 교육청에 제출했고,\n세 학생은 서로의 상처를 마주하며 다시 시작할 용기를 얻었습니다.',
+            'bg-emerald-500/20 text-emerald-300 border-emerald-400/40');
+        }
+      },
+      triggerEvaluation() {
+        const revealed = this.getRevealedCount();
+        const clues = GAME.state.clues.length;
+        if (revealed === 3) {
+          this.showEnding('HAPPY', '해피 엔딩: 새벽의 약속',
+            '세 학생의 비밀을 모두 밝혀냈습니다.\n완벽한 증거는 부족했지만, 선생님의 진심 어린 상담이 아이들을 구해냈습니다.',
+            'bg-sky-500/20 text-sky-300 border-sky-400/40');
+        } else if (revealed >= 1 || clues >= 3) {
+          this.showEnding('PARTIAL', '미완의 엔딩: 안개 속의 여운',
+            '일부 진실만 드러난 채 시간이 다했습니다.\n학교의 복도는 여전히 조용하지만, 다음 상담을 기약하는 작은 불씨가 남았습니다.',
+            'bg-amber-500/20 text-amber-300 border-amber-400/40');
+        } else {
+          this.showEnding('BAD', '배드 엔딩: 침묵의 교실',
+            '비밀은 끝내 수면 위로 떠오르지 못했습니다.\n다음 날 아침, 상담실의 문은 잠긴 채 누구도 찾아오지 않았습니다.',
+            'bg-rose-500/20 text-rose-300 border-rose-400/40');
+        }
+      },
+      showEnding(code, title, body, badgeClass) {
+        GAME.state.mode = 'ending';
+        GAME.state.endingUnlocked = code;
+        SAVE.save();
+        UI.closeAllModals();
+        document.getElementById('ending-badge').textContent = code;
+        document.getElementById('ending-badge').className = `inline-block px-3 py-1 rounded-full text-xs font-bold mb-3 border ${badgeClass}`;
+        document.getElementById('ending-title').textContent = title;
+        document.getElementById('ending-body').textContent = body;
+        document.getElementById('ending-stats').innerHTML = `
+          <div class="glass-panel p-3"><div class="text-slate-400">해명한 비밀</div><div class="text-lg font-black text-emerald-400">${this.getRevealedCount()} / 3</div></div>
+          <div class="glass-panel p-3"><div class="text-slate-400">수집한 단서</div><div class="text-lg font-black text-amber-300">${GAME.state.clues.length} / 6</div></div>
+          <div class="glass-panel p-3"><div class="text-slate-400">경과 일차</div><div class="text-lg font-black text-sky-300">${GAME.state.day}일차</div></div>
+        `;
+        document.getElementById('screen-ending').classList.remove('hidden');
+      }
+    };
+
+    /* =========================================================================
+       SAVE: localStorage 저장 및 불러오기
+       ========================================================================= */
+    const SAVE = {
+      save() {
+        try {
+          localStorage.setItem(CONFIG.SAVE_KEY, JSON.stringify(GAME.state));
+        } catch (e) {}
+      },
+      load() {
+        try {
+          const raw = localStorage.getItem(CONFIG.SAVE_KEY);
+          if (!raw) return null;
+          return JSON.parse(raw);
+        } catch (e) {
+          return null;
+        }
+      },
+      refreshSummary() {
+        const data = this.load();
+        const btn = document.getElementById('btn-continue');
+        const summary = document.getElementById('save-summary');
+        if (!data) {
+          btn.disabled = true;
+          summary.textContent = '저장된 상담 기록이 없습니다.';
+          return;
+        }
+        btn.disabled = false;
+        const rev = Object.values(data.students || {}).filter((s) => s.revealed).length;
+        summary.textContent = `저장됨: ${data.teacherName} 선생님 · ${data.day}일차 · 비밀 ${rev}/3 · 단서 ${(data.clues || []).length}/6`;
+      }
+    };
+
+    /* =========================================================================
+       INPUT: 키보드 및 마우스 입력
+       ========================================================================= */
+    const INPUT = {
+      keys: {},
+      dragging: false,
+      lastX: 0,
+      stepTimer: 0,
+      init() {
+        window.addEventListener('keydown', (e) => {
+          const k = e.key.toLowerCase();
+          this.keys[k] = true;
+          if (e.key === 'Escape') {
+            if (GAME.state.mode === 'dialogue') {
+              DIALOGUE.close();
+            } else if (GAME.state.mode === 'playing') {
+              UI.toggleModal('pause');
+            } else if (GAME.state.mode === 'modal') {
+              UI.closeAllModals();
+            }
+          }
+          if (k === 'e' && GAME.state.mode === 'playing') {
+            GAME.interact();
+          }
+        });
+        window.addEventListener('keyup', (e) => {
+          this.keys[e.key.toLowerCase()] = false;
+        });
+        const canvas = document.getElementById('game-canvas');
+        canvas.addEventListener('mousedown', (e) => {
+          this.dragging = true;
+          this.lastX = e.clientX;
+        });
+        window.addEventListener('mouseup', () => {
+          this.dragging = false;
+        });
+        window.addEventListener('mousemove', (e) => {
+          if (!this.dragging || GAME.state.mode !== 'playing') return;
+          const dx = e.clientX - this.lastX;
+          this.lastX = e.clientX;
+          CAMERA.yaw += dx * 0.0055;
+        });
+      }
+    };
+
+    /* =========================================================================
+       CAMERA: 2.5D 카메라 및 투영
+       ========================================================================= */
+    const CAMERA = {
+      x: 520,
+      y: 480,
+      yaw: 0,
+      tilt: 0.72,
+      update(dt, player) {
+        this.x += (player.x - this.x) * Math.min(1, dt * 7);
+        this.y += (player.y - this.y) * Math.min(1, dt * 7);
+      },
+      worldToScreen(wx, wy, cam) {
+        const dx = wx - cam.x;
+        const dy = wy - cam.y;
+        const cos = Math.cos(cam.yaw);
+        const sin = Math.sin(cam.yaw);
+        const rx = dx * cos - dy * sin;
+        const ry = (dx * sin + dy * cos) * cam.tilt;
+        return {
+          x: cam.viewW * 0.5 + rx,
+          y: cam.viewH * 0.5 + ry
+        };
+      }
+    };
+
+    /* =========================================================================
+       PLAYER: 플레이어 이동 및 렌더링
+       ========================================================================= */
+    const PLAYER = {
+      x: 540,
+      y: 480,
+      facing: 0,
+      update(dt) {
+        if (GAME.state.mode !== 'playing') return;
+        let mx = 0;
+        let my = 0;
+        if (INPUT.keys['w'] || INPUT.keys['arrowup']) my -= 1;
+        if (INPUT.keys['s'] || INPUT.keys['arrowdown']) my += 1;
+        if (INPUT.keys['a'] || INPUT.keys['arrowleft']) mx -= 1;
+        if (INPUT.keys['d'] || INPUT.keys['arrowright']) mx += 1;
+
+        if (mx !== 0 || my !== 0) {
+          const len = Math.hypot(mx, my);
+          mx /= len;
+          my /= len;
+
+          const cos = Math.cos(-CAMERA.yaw);
+          const sin = Math.sin(-CAMERA.yaw);
+          const wx = mx * cos - my * sin;
+          const wy = mx * sin + my * cos;
+
+          const running = INPUT.keys['shift'];
+          const speed = CONFIG.PLAYER_SPEED * (running ? CONFIG.PLAYER_RUN_MULT : 1);
+          const nx = this.x + wx * speed * dt;
+          const ny = this.y + wy * speed * dt;
+
+          if (MAP.isPointWalkable(nx, this.y, GAME.state)) this.x = nx;
+          if (MAP.isPointWalkable(this.x, ny, GAME.state)) this.y = ny;
+
+          this.facing = Math.atan2(wy, wx);
+          INPUT.stepTimer -= dt;
+          if (INPUT.stepTimer <= 0) {
+            INPUT.stepTimer = running ? 0.25 : 0.4;
+            EFFECTS.playStepSound(running);
+            EFFECTS.spawnDust(this.x, this.y + 8, 1);
+          }
+        }
+      },
+      draw(ctx, cam) {
+        const p = CAMERA.worldToScreen(this.x, this.y, cam);
+        const style = (GAME.state && GAME.state.teacherStyle) || 'coat';
+        const coatColor = style === 'cardigan' ? '#7c3aed' : style === 'suit' ? '#334155' : '#0f766e';
+
+        // 그림자
+        ctx.fillStyle = 'rgba(0,0,0,0.45)';
+        ctx.beginPath();
+        ctx.ellipse(p.x, p.y + 12, 16, 7, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // 몸통 (2.5D 깊이)
+        ctx.fillStyle = coatColor;
+        ctx.beginPath();
+        ctx.roundRect(p.x - 11, p.y - 14, 22, 26, 7);
+        ctx.fill();
+
+        // 머리
+        ctx.fillStyle = '#fde6d8';
+        ctx.beginPath();
+        ctx.arc(p.x, p.y - 24, 10, 0, Math.PI * 2);
+        ctx.fill();
+
+        // 선생님 표시 링
+        ctx.strokeStyle = 'rgba(56, 189, 248, 0.7)';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.ellipse(p.x, p.y + 12, 20, 9, 0, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    };
+
+    /* =========================================================================
+       UI: 모달, HUD, 토스트
+       ========================================================================= */
+    const UI = {
+      toast(msg, tone = 'amber') {
+        const tones = {
+          amber: 'border-amber-400/50 text-amber-200 bg-slate-900/95',
+          emerald: 'border-emerald-400/50 text-emerald-200 bg-slate-900/95',
+          rose: 'border-rose-400/50 text-rose-200 bg-slate-900/95',
+          sky: 'border-sky-400/50 text-sky-200 bg-slate-900/95',
+          slate: 'border-slate-500/50 text-slate-200 bg-slate-900/95'
+        };
+        const el = document.createElement('div');
+        el.className = `toast-anim glass-panel px-4 py-2.5 text-xs sm:text-sm font-semibold border ${tones[tone] || tones.amber}`;
+        el.textContent = msg;
+        document.getElementById('toast-container').appendChild(el);
+        setTimeout(() => el.remove(), 3500);
+      },
+      refreshHUD() {
+        const s = GAME.state;
+        const zone = MAP.getZoneAt(PLAYER.x, PLAYER.y);
+        document.getElementById('hud-zone').textContent = zone.name;
+        document.getElementById('hud-time').textContent = TIME.getLabel();
+        document.getElementById('hud-teacher').textContent = `${s.teacherName} 선생님`;
+        document.getElementById('hud-secrets').textContent = `${ENDING.getRevealedCount()} / 3`;
+        document.getElementById('hud-clues').textContent = `${s.clues.length} / 6`;
+        document.getElementById('badge-clues').textContent = s.clues.length;
+      },
+      toggleModal(name) {
+        this.closeAllModals();
+        const modal = document.getElementById(`modal-${name}`);
+        if (!modal) return;
+        if (name === 'clues') this.renderClues();
+        if (name === 'students') this.renderStudents();
+        modal.classList.remove('hidden');
+        GAME.state.mode = 'modal';
+      },
+      closeAllModals() {
+        ['modal-clues', 'modal-students', 'modal-pause'].forEach((id) => {
+          document.getElementById(id).classList.add('hidden');
+        });
+        if (GAME.state.mode === 'modal') GAME.state.mode = 'playing';
+      },
+      renderClues() {
+        const list = document.getElementById('clues-list');
+        const collected = GAME.state.clues;
+        if (collected.length === 0) {
+          list.innerHTML = '<div class="text-sm text-slate-400 text-center py-8">아직 수집한 단서가 없습니다. 교실, 옥상, 창고, 지하실의 오브젝트를 조사해 보세요.</div>';
+          return;
+        }
+        list.innerHTML = collected.map((id) => {
+          const c = CLUE.defs[id];
+          return `
+            <div class="glass-panel p-4 bg-slate-900/70">
+              <div class="flex items-center justify-between mb-1">
+                <span class="font-bold text-amber-300 text-sm">${c.title}</span>
+                <span class="text-[11px] px-2 py-0.5 rounded bg-slate-800 text-slate-300">${c.zone}</span>
+              </div>
+              <p class="text-xs sm:text-sm text-slate-300 leading-relaxed">${c.summary}</p>
+            </div>
+          `;
+        }).join('');
+      },
+      renderStudents() {
+        const list = document.getElementById('students-list');
+        list.innerHTML = Object.values(STORY.students).map((info) => {
+          const st = GAME.state.students[info.id];
+          const npc = NPC.list.find((n) => n.id === info.id);
+          return `
+            <div class="glass-panel p-4 bg-slate-900/70">
+              <div class="flex flex-wrap items-center justify-between gap-2 mb-1">
+                <div>
+                  <span class="font-bold text-sky-300 text-sm">${info.name}</span>
+                  <span class="text-xs text-slate-400 ml-2">${info.className}</span>
+                </div>
+                <span class="text-xs font-bold ${st.revealed ? 'text-emerald-400' : 'text-amber-300'}">
+                  ${st.revealed ? '비밀 해명 완료' : '현재 위치: ' + (npc ? npc.zone : '미상')}
+                </span>
+              </div>
+              <p class="text-xs text-slate-300 mb-2">고민: ${info.trouble}</p>
+              <div class="text-xs ${st.revealed ? 'text-emerald-300' : 'text-slate-500'}">
+                비밀: ${st.revealed ? `${info.secretTitle} — ${info.secretDesc}` : '아직 밝혀지지 않음 (관련 단서를 제시하세요)'}
+              </div>
+            </div>
+          `;
+        }).join('');
+      }
+    };
+
+    /* =========================================================================
+       GAME STATE & GAME LOOP
+       ========================================================================= */
+    const GAME = {
+      state: null,
+      lastTime: 0,
+      createFreshState() {
+        const nameInput = (document.getElementById('input-teacher-name').value || '한도현').trim();
+        const styleSelect = document.getElementById('select-teacher-style').value;
+        return {
+          mode: 'playing',
+          teacherName: nameInput || '한도현',
+          teacherStyle: styleSelect || 'coat',
+          day: 1,
+          timeSlot: 0,
+          clues: [],
+          basementUnlocked: false,
+          endingUnlocked: null,
+          students: {
+            seoyeon: { progress: 0, revealed: false, notes: [] },
+            jihun: { progress: 0, revealed: false, notes: [] },
+            yuna: { progress: 0, revealed: false, notes: [] }
+          }
+        };
+      },
+      startNew() {
+        EFFECTS.initAudio();
+        this.state = this.createFreshState();
+        PLAYER.x = 540;
+        PLAYER.y = 480;
+        CAMERA.x = PLAYER.x;
+        CAMERA.y = PLAYER.y;
+        NPC.syncSchedule();
+        SAVE.save();
+        this.enterGameScreen();
+        UI.toast('상담실에 출근했습니다. 학생들과 대화하고 단서를 찾으세요.', 'amber');
+      },
+      continueGame() {
+        EFFECTS.initAudio();
+        const loaded = SAVE.load();
+        if (!loaded) return;
+        this.state = { ...this.createFreshState(), ...loaded, mode: 'playing' };
+        PLAYER.x = 540;
+        PLAYER.y = 480;
+        CAMERA.x = PLAYER.x;
+        CAMERA.y = PLAYER.y;
+        NPC.syncSchedule();
+        this.enterGameScreen();
+        UI.toast('저장된 상담 기록을 불러왔습니다.', 'sky');
+      },
+      returnToMenu() {
+        UI.closeAllModals();
+        document.getElementById('modal-dialogue').classList.add('hidden');
+        document.getElementById('screen-ending').classList.add('hidden');
+        document.getElementById('hud').classList.add('hidden');
+        document.getElementById('controls-bar').classList.add('hidden');
+        document.getElementById('interact-prompt').classList.add('hidden');
+        document.getElementById('screen-menu').classList.remove('hidden');
+        SAVE.refreshSummary();
+        if (this.state) this.state.mode = 'menu';
+      },
+      enterGameScreen() {
+        UI.closeAllModals();
+        document.getElementById('screen-menu').classList.add('hidden');
+        document.getElementById('screen-ending').classList.add('hidden');
+        document.getElementById('hud').classList.remove('hidden');
+        document.getElementById('controls-bar').classList.remove('hidden');
+        UI.refreshHUD();
+      },
+      interact() {
+        const target = NPC.findNearest(PLAYER.x, PLAYER.y);
+        if (!target) return;
+        if (target.type === 'npc') {
+          DIALOGUE.open(target.data);
+        } else if (target.type === 'object') {
+          const obj = target.data;
+          UI.toast(obj.desc, 'slate');
+          CLUE.collect(obj.clueId);
+          TIME.advance(obj.timeCost || 1);
+          UI.refreshHUD();
+        }
+      },
+      update(dt) {
+        if (!this.state || this.state.mode === 'menu' || this.state.mode === 'ending') return;
+        PLAYER.update(dt);
+        CAMERA.update(dt, PLAYER);
+        EFFECTS.update(dt);
+
+        const prompt = document.getElementById('interact-prompt');
+        if (this.state.mode === 'playing') {
+          const target = NPC.findNearest(PLAYER.x, PLAYER.y);
+          if (target) {
+            document.getElementById('interact-text').textContent = target.label;
+            prompt.classList.remove('hidden');
+          } else {
+            prompt.classList.add('hidden');
+          }
+          UI.refreshHUD();
+        } else {
+          prompt.classList.add('hidden');
+        }
+      },
+      draw() {
+        const canvas = document.getElementById('game-canvas');
+        const ctx = canvas.getContext('2d');
+        const cam = {
+          x: CAMERA.x,
+          y: CAMERA.y,
+          yaw: CAMERA.yaw,
+          tilt: CAMERA.tilt,
+          viewW: canvas.width,
+          viewH: canvas.height
+        };
+
+        ctx.fillStyle = '#05070d';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+        const basementOpen = this.state ? MAP.isBasementUnlocked(this.state) : false;
+
+        // 구역 바닥 및 2.5D 벽면
+        for (const z of MAP.zones) {
+          const locked = z.id === 'basement' && !basementOpen;
+          const corners = [
+            CAMERA.worldToScreen(z.x, z.y, cam),
+            CAMERA.worldToScreen(z.x + z.w, z.y, cam),
+            CAMERA.worldToScreen(z.x + z.w, z.y + z.h, cam),
+            CAMERA.worldToScreen(z.x, z.y + z.h, cam)
+          ];
+
+          // 2.5D 벽 Extrusion
+          ctx.fillStyle = locked ? '#1f1218' : z.wall;
+          ctx.beginPath();
+          ctx.moveTo(corners[0].x, corners[0].y - 26);
+          ctx.lineTo(corners[1].x, corners[1].y - 26);
+          ctx.lineTo(corners[2].x, corners[2].y - 26);
+          ctx.lineTo(corners[3].x, corners[3].y - 26);
+          ctx.closePath();
+          ctx.fill();
+
+          // 바닥
+          ctx.fillStyle = locked ? '#140c10' : z.floor;
+          ctx.beginPath();
+          ctx.moveTo(corners[0].x, corners[0].y);
+          ctx.lineTo(corners[1].x, corners[1].y);
+          ctx.lineTo(corners[2].x, corners[2].y);
+          ctx.lineTo(corners[3].x, corners[3].y);
+          ctx.closePath();
+          ctx.fill();
+
+          ctx.strokeStyle = locked ? 'rgba(239,68,68,0.45)' : 'rgba(148,163,184,0.25)';
+          ctx.lineWidth = 2;
+          ctx.stroke();
+
+          // 구역 라벨
+          const center = CAMERA.worldToScreen(z.x + z.w * 0.5, z.y + 28, cam);
+          ctx.fillStyle = locked ? '#fca5a5' : 'rgba(226,232,240,0.65)';
+          ctx.font = 'bold 13px "Noto Sans KR", sans-serif';
+          ctx.textAlign = 'center';
+          ctx.fillText(locked ? `${z.name} (잠김)` : z.name, center.x, center.y);
+        }
+
+        // 조사 오브젝트
+        for (const obj of MAP.objects) {
+          if (obj.zone === 'basement' && !basementOpen) continue;
+          const p = CAMERA.worldToScreen(obj.x, obj.y, cam);
+          const collected = this.state && this.state.clues.includes(obj.clueId);
+          ctx.fillStyle = collected ? '#475569' : '#d97706';
+          ctx.beginPath();
+          ctx.roundRect(p.x - 16, p.y - 16, 32, 22, 5);
+          ctx.fill();
+          ctx.fillStyle = '#f8fafc';
+          ctx.font = '10px "Noto Sans KR", sans-serif';
+          ctx.textAlign = 'center';
+          ctx.fillText(collected ? '✓' : '?', p.x, p.y - 2);
+        }
+
+        // 학생 NPC 렌더링 (깊이 정렬)
+        const drawables = [];
+        for (const npc of NPC.list) {
+          drawables.push({ y: npc.y, type: 'npc', npc });
+        }
+        drawables.push({ y: PLAYER.y, type: 'player' });
+        drawables.sort((a, b) => a.y - b.y);
+
+        for (const item of drawables) {
+          if (item.type === 'player') {
+            PLAYER.draw(ctx, cam);
+          } else {
+            const { npc } = item;
+            const info = STORY.students[npc.id];
+            const st = this.state ? this.state.students[npc.id] : { revealed: false };
+            const p = CAMERA.worldToScreen(npc.x, npc.y, cam);
+
+            ctx.fillStyle = 'rgba(0,0,0,0.42)';
+            ctx.beginPath();
+            ctx.ellipse(p.x, p.y + 12, 15, 6.5, 0, 0, Math.PI * 2);
+            ctx.fill();
+
+            ctx.fillStyle = info.outfit;
+            ctx.beginPath();
+            ctx.roundRect(p.x - 10, p.y - 13, 20, 24, 6);
+            ctx.fill();
+
+            ctx.fillStyle = '#fde6d8';
+            ctx.beginPath();
+            ctx.arc(p.x, p.y - 22, 9.5, 0, Math.PI * 2);
+            ctx.fill();
+
+            ctx.fillStyle = info.hair;
+            ctx.beginPath();
+            ctx.arc(p.x, p.y - 25, 10, Math.PI, Math.PI * 2);
+            ctx.fill();
+
+            ctx.fillStyle = st.revealed ? '#34d399' : '#fbbf24';
+            ctx.font = 'bold 11px "Noto Sans KR", sans-serif';
+            ctx.textAlign = 'center';
+            ctx.fillText(info.name, p.x, p.y - 38);
+          }
+        }
+
+        EFFECTS.draw(ctx, cam);
+
+        // 시간대별 조명 및 비네트
+        const slot = this.state ? (CONFIG.TIME_SLOTS[this.state.timeSlot] || CONFIG.TIME_SLOTS[0]) : CONFIG.TIME_SLOTS[0];
+        ctx.fillStyle = slot.ambient;
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+        const pScreen = CAMERA.worldToScreen(PLAYER.x, PLAYER.y, cam);
+        const rad = ctx.createRadialGradient(pScreen.x, pScreen.y, 40, pScreen.x, pScreen.y, Math.max(canvas.width, canvas.height) * 0.45);
+        rad.addColorStop(0, 'rgba(0,0,0,0)');
+        rad.addColorStop(1, `rgba(2, 6, 23, ${slot.fog})`);
+        ctx.fillStyle = rad;
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+      },
+      loop(now) {
+        const dt = Math.min(0.05, (now - GAME.lastTime) / 1000 || 0.016);
+        GAME.lastTime = now;
+        GAME.update(dt);
+        GAME.draw();
+        requestAnimationFrame(GAME.loop);
+      }
+    };
+
+    function resizeCanvas() {
+      const canvas = document.getElementById('game-canvas');
+      canvas.width = window.innerWidth;
+      canvas.height = window.innerHeight;
+    }
+
+    window.addEventListener('resize', resizeCanvas);
+    window.addEventListener('load', () => {
+      resizeCanvas();
+      INPUT.init();
+      SAVE.refreshSummary();
+      GAME.lastTime = performance.now();
+      requestAnimationFrame(GAME.loop);
+    });
+  </script>
+</body>
+</html>
