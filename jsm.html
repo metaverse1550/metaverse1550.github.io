@@ -1,0 +1,1658 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>DEADLINE: 기지 방어 - 좀비 아포칼립스</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Black+Han+Sans&family=Noto+Sans+KR:wght@400;500;700&display=swap" rel="stylesheet">
+    <style>
+        * { box-sizing: border-box; user-select: none; -webkit-user-select: none; }
+        body, html {
+            margin: 0; padding: 0; width: 100%; height: 100%;
+            overflow: hidden; background-color: #0b0f0c;
+            font-family: 'Noto Sans KR', sans-serif; color: #e2e8f0;
+        }
+        .font-title { font-family: 'Black Han Sans', sans-serif; letter-spacing: 0.05em; }
+        #gameCanvas { display: block; width: 100%; height: 100%; cursor: crosshair; }
+
+        .hud-panel {
+            background: rgba(15, 22, 18, 0.85);
+            border: 1px solid rgba(74, 124, 89, 0.45);
+            box-shadow: 0 4px 20px rgba(0, 0, 0, 0.6), inset 0 0 12px rgba(34, 60, 42, 0.25);
+            backdrop-filter: blur(6px);
+        }
+        .tactical-btn {
+            background: linear-gradient(180deg, #25362b 0%, #152119 100%);
+            border: 1px solid #4a7c59;
+            transition: all 0.15s ease;
+            box-shadow: 0 2px 6px rgba(0,0,0,0.4);
+        }
+        .tactical-btn:hover:not(:disabled) {
+            background: linear-gradient(180deg, #324a3a 0%, #1e3024 100%);
+            border-color: #6ee7b7;
+            transform: translateY(-1px);
+            box-shadow: 0 4px 12px rgba(16, 185, 129, 0.25);
+        }
+        .tactical-btn:active:not(:disabled) { transform: translateY(1px); }
+        .tactical-btn.active {
+            border-color: #fbbf24;
+            box-shadow: 0 0 12px rgba(251, 191, 36, 0.45);
+            background: linear-gradient(180deg, #3d351c 0%, #241f0f 100%);
+        }
+        .tactical-btn:disabled { opacity: 0.45; cursor: not-allowed; filter: grayscale(0.6); }
+
+        .pulse-danger { animation: pulseDanger 1.5s infinite; }
+        @keyframes pulseDanger {
+            0%, 100% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.4); }
+            50% { box-shadow: 0 0 18px 4px rgba(239, 68, 68, 0.65); }
+        }
+    </style>
+</head>
+<body class="relative w-full h-full">
+
+    <!-- Game Canvas -->
+    <canvas id="gameCanvas"></canvas>
+
+    <!-- Top Status HUD -->
+    <header class="fixed inset-0 pointer-events-none z-10">
+        <!-- Left Top: Base HP & Wave Info (positioned slightly above the left red-roof house) -->
+        <div id="uiStatusPanel" class="hud-panel rounded-lg px-3 py-2 flex items-center gap-3 sm:gap-4 pointer-events-auto fixed -translate-x-1/2 -translate-y-full" style="left: 16%; top: 10%;">
+            <div class="flex flex-col min-w-[120px] sm:min-w-[130px]">
+                <div class="flex justify-between text-xs font-bold mb-1">
+                    <span class="text-emerald-400">생존자 기지</span>
+                    <span id="uiBaseHpText" class="text-white">1000 / 1000</span>
+                </div>
+                <div class="w-full h-2.5 bg-zinc-900 rounded-full overflow-hidden border border-zinc-700">
+                    <div id="uiBaseHpBar" class="h-full bg-gradient-to-r from-emerald-600 to-emerald-400 transition-all duration-200" style="width: 100%;"></div>
+                </div>
+            </div>
+            <div class="h-8 w-px bg-zinc-700/70"></div>
+            <div class="flex flex-col items-center">
+                <span class="text-[10px] text-zinc-400 uppercase tracking-wider">WAVE</span>
+                <span id="uiWave" class="font-title text-lg text-amber-400 leading-none">1 / 20</span>
+            </div>
+            <div class="h-8 w-px bg-zinc-700/70"></div>
+            <div class="flex flex-col items-center">
+                <span class="text-[10px] text-zinc-400 uppercase tracking-wider">남은 좀비</span>
+                <span id="uiZombiesLeft" class="font-title text-lg text-rose-400 leading-none">0</span>
+            </div>
+        </div>
+
+        <!-- Center Top: Boss HP Bar -->
+        <div id="uiBossPanel" class="hidden hud-panel pulse-danger rounded-lg px-4 py-2 border-rose-500/80 min-w-[220px] sm:min-w-[300px] pointer-events-auto absolute left-1/2 -translate-x-1/2 top-2 sm:top-3">
+            <div class="flex justify-between items-center text-xs font-bold mb-1">
+                <span id="uiBossName" class="text-rose-400 tracking-wide">⚠️ 보스 좀비</span>
+                <span id="uiBossHpText" class="text-white">0 / 0</span>
+            </div>
+            <div class="w-full h-2.5 bg-zinc-950 rounded-full overflow-hidden border border-rose-900/70">
+                <div id="uiBossHpBar" class="h-full bg-gradient-to-r from-rose-700 to-rose-400 transition-all duration-150" style="width: 100%;"></div>
+            </div>
+        </div>
+
+        <!-- Right Top: Resources, Start Wave, Auto Skip, Speed & Restart (positioned slightly above the right red-roof house) -->
+        <div id="uiControlPanel" class="hud-panel rounded-lg px-2.5 py-1.5 flex flex-row items-center gap-1.5 pointer-events-auto fixed -translate-x-1/2 -translate-y-full whitespace-nowrap" style="left: 84%; top: 10%;">
+            <div class="flex items-center justify-center gap-1.5 px-2.5 py-1 bg-zinc-950/70 rounded-md border border-amber-500/40">
+                <span class="text-amber-400 text-sm">⚙️</span>
+                <span id="uiResource" class="font-title text-base text-amber-300 leading-none">500</span>
+            </div>
+            <div class="h-6 w-px bg-zinc-700/70"></div>
+            <button id="btnStartWave" class="tactical-btn rounded-md px-3 py-1.5 text-xs font-bold text-emerald-300 flex items-center justify-center gap-1">
+                <span>▶</span> <span id="btnStartWaveText">웨이브 시작</span>
+            </button>
+            <button id="btnAutoWave" class="tactical-btn rounded-md px-2.5 py-1.5 text-xs font-bold text-zinc-300 flex items-center justify-center gap-1" title="자동 웨이브 진행/스킵">
+                <span>⏭</span> <span id="btnAutoWaveText">자동: OFF</span>
+            </button>
+            <button id="btnSpeed" class="tactical-btn rounded-md px-2.5 py-1.5 text-xs font-bold text-zinc-300 text-center" title="게임 속도">
+                1x
+            </button>
+            <button id="btnRestartTop" class="tactical-btn rounded-md px-2.5 py-1.5 text-xs font-bold text-rose-300 text-center" title="재시작">
+                ↻
+            </button>
+        </div>
+    </header>
+
+    <!-- Floating Command Panel Inside Game Screen (배치 + 강화 통합 - 오른쪽 이동) -->
+    <aside id="uiUpgradePanel" class="fixed right-3 top-1/2 -translate-y-1/2 hud-panel rounded-xl p-2 flex flex-col gap-1.5 pointer-events-auto z-10">
+        <div class="text-[10px] font-bold text-emerald-300 text-center tracking-wider pb-1 border-b border-zinc-700/70">타워 배치</div>
+        <button id="btnPlaceTower" class="tactical-btn rounded-md px-2.5 py-1.5 flex flex-col items-center min-w-[86px]">
+            <span class="text-[11px] font-bold text-emerald-200">초소 타워</span>
+            <span class="text-[10px] text-amber-300 font-medium">⚙️ 80</span>
+        </button>
+        <button id="btnPlaceSoldier" class="tactical-btn rounded-md px-2.5 py-1.5 flex flex-col items-center min-w-[86px]">
+            <span class="text-[11px] font-bold text-sky-200">국군 분대</span>
+            <span class="text-[10px] text-amber-300 font-medium">⚙️ 50</span>
+        </button>
+        <button id="btnCancelSelect" class="tactical-btn rounded-md px-2 py-1 text-[10px] text-zinc-300 font-bold">
+            ESC 취소
+        </button>
+
+        <div class="text-[10px] font-bold text-amber-300 text-center tracking-wider pt-1.5 pb-1 border-t border-b border-zinc-700/70">강화</div>
+        <button id="btnUpgTowerDmg" class="tactical-btn rounded-md px-2.5 py-1.5 flex flex-col items-center min-w-[86px]">
+            <span class="text-[11px] font-bold text-emerald-200">타워 공격력</span>
+            <span id="uiUpgTowerDmgMeta" class="text-[10px] text-amber-300">Lv.1 · ⚙️60</span>
+        </button>
+        <button id="btnUpgTowerRng" class="tactical-btn rounded-md px-2.5 py-1.5 flex flex-col items-center min-w-[86px]">
+            <span class="text-[11px] font-bold text-emerald-200">타워 사거리</span>
+            <span id="uiUpgTowerRngMeta" class="text-[10px] text-amber-300">Lv.1 · ⚙️70</span>
+        </button>
+        <button id="btnUpgSoldierDmg" class="tactical-btn rounded-md px-2.5 py-1.5 flex flex-col items-center min-w-[86px]">
+            <span class="text-[11px] font-bold text-sky-200">국군 공격력</span>
+            <span id="uiUpgSoldierDmgMeta" class="text-[10px] text-amber-300">Lv.1 · ⚙️55</span>
+        </button>
+    </aside>
+
+    <!-- Floating Status Toast -->
+    <div id="uiToast" class="fixed top-20 left-1/2 -translate-x-1/2 pointer-events-none opacity-0 transition-opacity duration-300 z-20">
+        <div class="bg-zinc-950/90 border border-amber-500/60 text-amber-300 px-4 py-1.5 rounded-full text-xs sm:text-sm font-bold shadow-lg">
+            알림
+        </div>
+    </div>
+
+    <!-- Bottom Left Obstacle Purchase Button (positioned under the bottom-left house) -->
+    <div id="uiBarbedPanel" class="hud-panel rounded-lg p-1.5 pointer-events-auto fixed -translate-x-1/2 z-10" style="left: 16%; top: 88%;">
+        <button id="btnPlaceBarbed" class="tactical-btn rounded-md px-3 py-1.5 flex items-center gap-2 min-w-[128px] justify-center">
+            <span class="text-xs font-bold text-amber-200">🪢 철조망</span>
+            <span class="text-[11px] text-amber-300 font-medium">⚙️ 30</span>
+        </button>
+    </div>
+
+    <!-- Bottom Right Missile Strike Button (positioned under the bottom-right red-roof house) -->
+    <div id="uiMissilePanel" class="hud-panel rounded-lg p-1.5 pointer-events-auto fixed -translate-x-1/2 z-10" style="left: 84%; top: 88%;">
+        <button id="btnLaunchMissile" class="tactical-btn rounded-md px-3 py-1.5 flex items-center gap-2 min-w-[144px] justify-center border-rose-500/70">
+            <span class="text-xs font-bold text-rose-300">🚀 미사일 폭격</span>
+            <span class="text-[11px] text-amber-300 font-medium">⚙️ 1000</span>
+        </button>
+    </div>
+
+    <!-- Victory / Defeat / Start Modal Overlay -->
+    <div id="uiModal" class="fixed inset-0 bg-black/75 backdrop-blur-sm flex items-center justify-center z-30 p-4">
+        <div class="hud-panel rounded-xl max-w-md w-full p-6 text-center border-2 border-emerald-600/60">
+            <h1 id="modalTitle" class="font-title text-4xl text-emerald-400 mb-2">DEADLINE</h1>
+            <p id="modalSubtitle" class="text-sm text-zinc-300 mb-5 leading-relaxed">
+                생존자 기지를 향해 좀비 떼가 몰려옵니다.<br>
+                방어 타워와 군인을 배치하여 20개의 웨이브와 보스를 막아내세요!
+            </p>
+            <div class="bg-zinc-900/70 rounded-lg p-3 mb-5 text-xs text-zinc-400 text-left space-y-1 border border-zinc-800">
+                <div>• <strong class="text-emerald-300">마우스 클릭</strong>: 왼쪽 메뉴에서 유닛 선택 후 맵에 배치</div>
+                <div>• <strong class="text-sky-300">업그레이드</strong>: 자원을 사용해 타워/군인 능력치 강화</div>
+                <div>• <strong class="text-amber-300">ESC</strong>: 유닛 배치 선택 취소</div>
+                <div>• <strong class="text-rose-300">웨이브</strong>: 총 20웨이브 (매 웨이브 좀비 +0.5배 강화, 5웨이브마다 보스)</div>
+            </div>
+            <button id="btnModalAction" class="tactical-btn w-full py-3 rounded-lg font-title text-xl text-emerald-300 tracking-wider cursor-pointer">
+                방어 시작
+            </button>
+        </div>
+    </div>
+
+    <script>
+    (() => {
+        'use strict';
+
+        // =========================================================================
+        // 1. CONFIG: 게임 밸런스 및 기본 설정
+        // =========================================================================
+        const CONFIG = {
+            WORLD_WIDTH: 1600,
+            WORLD_HEIGHT: 1000,
+            START_RESOURCES: 500,
+            WAVE_CLEAR_BONUS: 70,
+            BASE: { x: 800, y: 500, radius: 56, maxHp: 1000 },
+            UNITS: {
+                tower: { cost: 80, radius: 22, damage: 24, range: 260, fireRate: 0.42, bulletSpeed: 760, color: '#34d399' },
+                soldier: { cost: 50, radius: 16, damage: 14, range: 190, fireRate: 0.28, bulletSpeed: 680, color: '#38bdf8' },
+                barbed: { cost: 30, radius: 22, hp: 260, slowFactor: 0.65, maxCount: 5, dps: 10, color: '#a8a29e' }
+            },
+            MISSILE: { cost: 1000, baseDamage: 520, waveBonus: 180, radius: 165, fallDuration: 0.85 },
+            UPGRADES: {
+                towerDmg: { baseCost: 200, step: 200, maxLv: 6, bonus: 8 },
+                towerRng: { baseCost: 200, step: 200, maxLv: 5, bonus: 32 },
+                soldierDmg: { baseCost: 55, step: 40, maxLv: 6, bonus: 6 }
+            },
+            ZOMBIES: {
+                normal:  { name: '일반 좀비', hp: 70,   speed: 58, damage: 14, reward: 12, radius: 13, color: '#65a30d' },
+                fast:    { name: '빠른 좀비', hp: 45,   speed: 105, damage: 10, reward: 15, radius: 11, color: '#ea580c' },
+                mutant:  { name: '돌연변이',  hp: 210,  speed: 42, damage: 26, reward: 28, radius: 19, color: '#7e22ce' },
+                spitter: { name: '특수 좀비', hp: 110,  speed: 52, damage: 22, reward: 22, radius: 14, color: '#0d9488' },
+                boss1:   { name: '타이탄 보스', hp: 1200, speed: 34, damage: 60, reward: 180, radius: 30, color: '#dc2626', isBoss: true },
+                bossFinal: { name: '최종 보스 오버로드', hp: 2800, speed: 30, damage: 90, reward: 500, radius: 38, color: '#991b1b', isBoss: true, isFinal: true }
+            },
+            WAVES: Array.from({ length: 20 }, (_, i) => {
+                const w = i + 1;
+                const spawns = [{ type: 'normal', count: 8 + w * 2, interval: Math.max(0.32, 0.95 - w * 0.03) }];
+                if (w >= 2) spawns.push({ type: 'fast', count: 3 + w, interval: Math.max(0.28, 0.72 - w * 0.02) });
+                if (w >= 3) spawns.push({ type: 'mutant', count: Math.floor(w * 0.9), interval: Math.max(0.75, 1.5 - w * 0.03) });
+                if (w >= 4) spawns.push({ type: 'spitter', count: Math.floor(w * 0.8), interval: Math.max(0.65, 1.2 - w * 0.02) });
+                if (w === 5 || w === 10 || w === 15) spawns.push({ type: 'boss1', count: 1, interval: 2.0 });
+                if (w === 20) spawns.push({ type: 'bossFinal', count: 1, interval: 2.5 });
+                return { spawns };
+            })
+        };
+
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+
+        // =========================================================================
+        // 2. STATE: 게임 전역 상태
+        // =========================================================================
+        const state = {
+            mode: 'TITLE', // TITLE, PREP, WAVE, VICTORY, DEFEAT
+            resources: CONFIG.START_RESOURCES,
+            speedMult: 1,
+            autoWave: false,
+            autoWaveTimer: 0,
+            time: 0,
+            base: { hp: CONFIG.BASE.maxHp, maxHp: CONFIG.BASE.maxHp, hitFlash: 0 },
+            upgrades: { towerDmg: 1, towerRng: 1, soldierDmg: 1 },
+            towers: [],
+            soldiers: [],
+            obstacles: [],
+            zombies: [],
+            bullets: [],
+            particles: [],
+            missiles: [],
+            explosions: [],
+            ruins: [],
+            wave: { index: 0, spawnQueue: [], spawnTimer: 0 },
+            selectedPlaceType: null,
+            mouse: { x: 0, y: 0, worldX: 800, worldY: 500 },
+            view: { scale: 1, offsetX: 0, offsetY: 0 },
+            upgradeGlow: { tower: 0, soldier: 0 }
+        };
+
+        // =========================================================================
+        // 3. BASE: 생존자 기지 렌더링
+        // =========================================================================
+        const BASE = {
+            draw() {
+                const { x, y, radius } = CONFIG.BASE;
+                ctx.save();
+                ctx.translate(x, y);
+
+                // 기지 그림자
+                ctx.fillStyle = 'rgba(0,0,0,0.5)';
+                ctx.beginPath();
+                ctx.ellipse(6, 12, radius + 14, radius * 0.8, 0, 0, Math.PI * 2);
+                ctx.fill();
+
+                // 외곽 방어 조명
+                const glow = ctx.createRadialGradient(0, 0, radius * 0.6, 0, 0, radius + 55);
+                glow.addColorStop(0, 'rgba(52, 211, 153, 0.28)');
+                glow.addColorStop(1, 'rgba(0, 0, 0, 0)');
+                ctx.fillStyle = glow;
+                ctx.beginPath();
+                ctx.arc(0, 0, radius + 55, 0, Math.PI * 2);
+                ctx.fill();
+
+                // 기지 벙커 본체
+                ctx.fillStyle = state.base.hitFlash > 0 ? '#7f1d1d' : '#334155';
+                ctx.strokeStyle = '#94a3b8';
+                ctx.lineWidth = 3;
+                ctx.beginPath();
+                ctx.arc(0, 0, radius, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.stroke();
+
+                // 지휘소 십자 마크 / 헬리패드 느낌
+                ctx.strokeStyle = '#34d399';
+                ctx.lineWidth = 4;
+                ctx.beginPath();
+                ctx.arc(0, 0, radius * 0.62, 0, Math.PI * 2);
+                ctx.stroke();
+                ctx.fillStyle = '#e2e8f0';
+                ctx.font = 'bold 26px sans-serif';
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                ctx.fillText('HQ', 0, 2);
+
+                // 기지 체력바 (월드 내부)
+                const bw = 96;
+                const pct = Math.max(0, state.base.hp / state.base.maxHp);
+                ctx.fillStyle = 'rgba(0,0,0,0.75)';
+                ctx.fillRect(-bw / 2, -radius - 20, bw, 9);
+                ctx.fillStyle = pct > 0.4 ? '#34d399' : '#f87171';
+                ctx.fillRect(-bw / 2 + 1, -radius - 19, (bw - 2) * pct, 7);
+
+                ctx.restore();
+            }
+        };
+
+        // =========================================================================
+        // 4. MAP: 한국 마을 배경 & 비스듬한 쿼터뷰 시점
+        // =========================================================================
+        const MAP = {
+            trees: [],
+            init() {
+                // 마을 주택 (단일 라인 도로 및 광장을 피한 배치)
+                state.ruins = [
+                    { x: 180, y: 120, w: 150, h: 90, roof: '#7c2d12' },
+                    { x: 440, y: 100, w: 160, h: 88, roof: '#334155' },
+                    { x: 1020, y: 110, w: 160, h: 90, roof: '#7c2d12' },
+                    { x: 1280, y: 130, w: 140, h: 86, roof: '#3f3f46' },
+                    { x: 190, y: 740, w: 155, h: 90, roof: '#334155' },
+                    { x: 450, y: 760, w: 150, h: 88, roof: '#7c2d12' },
+                    { x: 1030, y: 750, w: 160, h: 90, roof: '#3f3f46' },
+                    { x: 1290, y: 730, w: 145, h: 88, roof: '#7c2d12' }
+                ];
+                this.trees = [
+                    {x: 345, y: 185, r: 26}, {x: 1245, y: 185, r: 24},
+                    {x: 345, y: 810, r: 25}, {x: 1245, y: 810, r: 27},
+                    {x: 615, y: 135, r: 22}, {x: 985, y: 135, r: 22},
+                    {x: 615, y: 860, r: 22}, {x: 985, y: 860, r: 22},
+                    {x: 180, y: 315, r: 24}, {x: 1420, y: 315, r: 26},
+                    {x: 180, y: 685, r: 25}, {x: 1420, y: 685, r: 24}
+                ];
+            },
+            resize() {
+                const dpr = Math.min(window.devicePixelRatio || 1, 2);
+                const w = window.innerWidth;
+                const h = window.innerHeight;
+                canvas.width = w * dpr;
+                canvas.height = h * dpr;
+                ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+                // 비스듬한(쿼터뷰) 느낌을 위해 세로 비율을 0.86배로 살짝 압축해 중앙 정렬
+                const scaleX = w / CONFIG.WORLD_WIDTH;
+                const scaleY = h / (CONFIG.WORLD_HEIGHT * 0.88);
+                state.view.scale = Math.min(scaleX, scaleY);
+                state.view.offsetX = (w - CONFIG.WORLD_WIDTH * state.view.scale) / 2;
+                state.view.offsetY = (h - CONFIG.WORLD_HEIGHT * 0.86 * state.view.scale) / 2;
+            },
+            screenToWorld(sx, sy) {
+                return {
+                    x: (sx - state.view.offsetX) / state.view.scale,
+                    y: (sy - state.view.offsetY) / (state.view.scale * 0.86)
+                };
+            },
+            draw() {
+                // 어두운 마을 잔디/흙 바닥
+                ctx.fillStyle = '#243123';
+                ctx.fillRect(0, 0, CONFIG.WORLD_WIDTH, CONFIG.WORLD_HEIGHT);
+
+                // 마을 논밭/풀숲 패치
+                ctx.fillStyle = '#1e2a1d';
+                for (let x = 40; x < CONFIG.WORLD_WIDTH; x += 220) {
+                    ctx.fillRect(x, 40, 120, 60);
+                    ctx.fillRect(x + 60, 910, 120, 50);
+                }
+
+                // 중앙 마을 십자 흙길/돌길
+                ctx.fillStyle = '#4a4339';
+                ctx.fillRect(0, 410, CONFIG.WORLD_WIDTH, 180);
+                ctx.fillRect(710, 0, 180, CONFIG.WORLD_HEIGHT);
+
+                // 중앙 마을 단일 라인 흙길/돌길 (서쪽 -> 기지)
+                ctx.fillStyle = '#4a4339';
+                ctx.fillRect(0, 410, CONFIG.BASE.x + 80, 180);
+
+                // 중앙 마을 광장 (원형)
+                ctx.fillStyle = '#524b40';
+                ctx.beginPath();
+                ctx.arc(CONFIG.BASE.x, CONFIG.BASE.y, 175, 0, Math.PI * 2);
+                ctx.fill();
+
+                // 길 가장자리 돌 경계
+                ctx.strokeStyle = 'rgba(214, 211, 209, 0.22)';
+                ctx.lineWidth = 4;
+                ctx.beginPath();
+                ctx.moveTo(0, 410); ctx.lineTo(CONFIG.BASE.x + 20, 410);
+                ctx.moveTo(0, 590); ctx.lineTo(CONFIG.BASE.x + 20, 590);
+                ctx.stroke();
+
+                // 좀비 진입 방향 경고 표시선 (단일 라인: 서쪽)
+                const arrows = [
+                    { x: 60, y: 500, angle: 0 },
+                    { x: 140, y: 500, angle: 0 }
+                ];
+                ctx.save();
+                arrows.forEach(a => {
+                    ctx.save();
+                    ctx.translate(a.x, a.y);
+                    ctx.rotate(a.angle);
+                    ctx.fillStyle = `rgba(220, 38, 38, ${0.4 + 0.25 * Math.sin(state.time * 4)})`;
+                    ctx.beginPath();
+                    ctx.moveTo(20, 0);
+                    ctx.lineTo(-10, -14);
+                    ctx.lineTo(-4, 0);
+                    ctx.lineTo(-10, 14);
+                    ctx.closePath();
+                    ctx.fill();
+                    ctx.restore();
+                });
+                ctx.restore();
+
+                // 마을 주택 (입체 벽면 + 기와/박공 지붕)
+                state.ruins.forEach(r => {
+                    ctx.save();
+                    // 그림자
+                    ctx.fillStyle = 'rgba(0,0,0,0.48)';
+                    ctx.fillRect(r.x + 16, r.y + 26, r.w, r.h);
+
+                    // 앞쪽 벽면 (입체감)
+                    ctx.fillStyle = '#9ca3af';
+                    ctx.fillRect(r.x + 6, r.y + r.h - 4, r.w - 12, 34);
+                    // 창문과 문
+                    ctx.fillStyle = '#1f2937';
+                    ctx.fillRect(r.x + 28, r.y + r.h + 4, 28, 18);
+                    ctx.fillRect(r.x + r.w - 56, r.y + r.h + 4, 28, 18);
+                    ctx.fillStyle = '#451a03';
+                    ctx.fillRect(r.x + r.w / 2 - 14, r.y + r.h + 2, 28, 28);
+
+                    // 지붕 본체
+                    ctx.fillStyle = r.roof;
+                    ctx.strokeStyle = '#1f2937';
+                    ctx.lineWidth = 2;
+                    ctx.fillRect(r.x, r.y, r.w, r.h);
+                    ctx.strokeRect(r.x, r.y, r.w, r.h);
+
+                    // 지붕 능선 & 기와 결
+                    ctx.fillStyle = 'rgba(0,0,0,0.22)';
+                    ctx.fillRect(r.x, r.y + r.h * 0.5, r.w, r.h * 0.5);
+                    ctx.strokeStyle = 'rgba(255,255,255,0.22)';
+                    ctx.lineWidth = 3;
+                    ctx.beginPath();
+                    ctx.moveTo(r.x + 6, r.y + r.h * 0.5);
+                    ctx.lineTo(r.x + r.w - 6, r.y + r.h * 0.5);
+                    ctx.stroke();
+                    ctx.restore();
+                });
+
+                // 소나무/마을 나무
+                this.trees.forEach(t => {
+                    ctx.save();
+                    ctx.fillStyle = 'rgba(0,0,0,0.4)';
+                    ctx.beginPath();
+                    ctx.ellipse(t.x + 8, t.y + 12, t.r, t.r * 0.7, 0, 0, Math.PI * 2);
+                    ctx.fill();
+                    ctx.fillStyle = '#3f2e21';
+                    ctx.fillRect(t.x - 4, t.y - 2, 8, 14);
+                    ctx.fillStyle = '#1e3a1e';
+                    ctx.beginPath();
+                    ctx.arc(t.x, t.y - 8, t.r, 0, Math.PI * 2);
+                    ctx.fill();
+                    ctx.fillStyle = '#2d5a27';
+                    ctx.beginPath();
+                    ctx.arc(t.x - 4, t.y - 12, t.r * 0.7, 0, Math.PI * 2);
+                    ctx.fill();
+                    ctx.restore();
+                });
+
+                // 가로등 조명
+                const lamps = [
+                    {x: 685, y: 385}, {x: 915, y: 385},
+                    {x: 685, y: 615}, {x: 915, y: 615}
+                ];
+                lamps.forEach(l => {
+                    const g = ctx.createRadialGradient(l.x, l.y, 4, l.x, l.y, 95);
+                    g.addColorStop(0, 'rgba(254, 243, 199, 0.22)');
+                    g.addColorStop(1, 'rgba(0, 0, 0, 0)');
+                    ctx.fillStyle = g;
+                    ctx.beginPath();
+                    ctx.arc(l.x, l.y, 95, 0, Math.PI * 2);
+                    ctx.fill();
+                });
+
+                ctx.strokeStyle = 'rgba(74, 124, 89, 0.35)';
+                ctx.lineWidth = 3;
+                ctx.strokeRect(2, 2, CONFIG.WORLD_WIDTH - 4, CONFIG.WORLD_HEIGHT - 4);
+            }
+        };
+
+        // =========================================================================
+        // 5. TOWER: 대한민국 국군 초소형 방어 타워 (모래주머니 + 위장망 + 기관총)
+        // =========================================================================
+        const TOWER = {
+            create(x, y) {
+                return { x, y, angle: 0, cooldown: 0, muzzleFlash: 0, radius: CONFIG.UNITS.tower.radius };
+            },
+            getStats() {
+                const base = CONFIG.UNITS.tower;
+                return {
+                    damage: base.damage + (state.upgrades.towerDmg - 1) * CONFIG.UPGRADES.towerDmg.bonus,
+                    range: base.range + (state.upgrades.towerRng - 1) * CONFIG.UPGRADES.towerRng.bonus,
+                    fireRate: base.fireRate,
+                    bulletSpeed: base.bulletSpeed
+                };
+            },
+            update(t, dt) {
+                if (t.muzzleFlash > 0) t.muzzleFlash -= dt;
+                if (t.cooldown > 0) { t.cooldown -= dt; return; }
+                const stats = this.getStats();
+                const target = COMBAT.findTarget(t.x, t.y, stats.range);
+                if (target) {
+                    t.angle = Math.atan2(target.y - t.y, target.x - t.x);
+                    COMBAT.fireBullet(t.x + Math.cos(t.angle) * 24, t.y + Math.sin(t.angle) * 24, target, stats.damage, stats.bulletSpeed, '#fef08a');
+                    t.cooldown = stats.fireRate;
+                    t.muzzleFlash = 0.08;
+                }
+            },
+            draw(t) {
+                const dmgLv = state.upgrades.towerDmg;
+                const rngLv = state.upgrades.towerRng;
+                const techLv = Math.max(dmgLv, rngLv);
+
+                ctx.save();
+                ctx.translate(t.x, t.y);
+
+                // 강화 직후 몸이 빛나는 이펙트
+                if (state.upgradeGlow.tower > 0) {
+                    const gAlpha = Math.min(1, state.upgradeGlow.tower);
+                    ctx.save();
+                    ctx.shadowColor = '#38bdf8';
+                    ctx.shadowBlur = 24 * gAlpha;
+                    ctx.strokeStyle = `rgba(125, 211, 252, ${gAlpha * 0.9})`;
+                    ctx.lineWidth = 4;
+                    ctx.beginPath();
+                    ctx.arc(0, 0, 28 + (1 - gAlpha) * 14, 0, Math.PI * 2);
+                    ctx.stroke();
+                    ctx.restore();
+                }
+
+                // 미래형 에너지 링 (강화 레벨 2 이상)
+                if (techLv >= 2) {
+                    ctx.strokeStyle = techLv >= 4 ? 'rgba(56, 189, 248, 0.75)' : 'rgba(52, 211, 153, 0.6)';
+                    ctx.lineWidth = techLv >= 4 ? 2.5 : 1.5;
+                    ctx.beginPath();
+                    ctx.ellipse(0, 2, 27 + Math.sin(state.time * 4) * 1.5, 20, 0, 0, Math.PI * 2);
+                    ctx.stroke();
+                }
+
+                // 그림자
+                ctx.fillStyle = 'rgba(0,0,0,0.5)';
+                ctx.beginPath();
+                ctx.ellipse(4, 10, 26, 17, 0, 0, Math.PI * 2);
+                ctx.fill();
+
+                // 모래주머니 진지 -> 강화 시 미래형 합금 방벽
+                for (let i = 0; i < 8; i++) {
+                    const a = (i / 8) * Math.PI * 2;
+                    ctx.save();
+                    ctx.translate(Math.cos(a) * 19, Math.sin(a) * 15);
+                    ctx.rotate(a + Math.PI / 2);
+                    ctx.fillStyle = techLv >= 3 ? '#334155' : (i % 2 === 0 ? '#a89f8d' : '#857d6e');
+                    ctx.strokeStyle = techLv >= 3 ? '#38bdf8' : '#44403c';
+                    ctx.lineWidth = 1;
+                    ctx.beginPath();
+                    ctx.roundRect(-8, -4.5, 16, 9, techLv >= 3 ? 2 : 4);
+                    ctx.fill();
+                    ctx.stroke();
+                    ctx.restore();
+                }
+
+                // 위장망/국군 초소 받침대 -> 강화 시 티타늄 코어
+                ctx.fillStyle = techLv >= 2 ? '#1e293b' : '#3f4a3c';
+                ctx.strokeStyle = techLv >= 4 ? '#38bdf8' : (techLv >= 2 ? '#34d399' : '#6b7265');
+                ctx.lineWidth = 1.8;
+                ctx.beginPath();
+                ctx.arc(0, 0, 14.5, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.stroke();
+
+                // 회전 기관총 & 사수(방탄모)
+                ctx.rotate(t.angle);
+                const beam = ctx.createLinearGradient(10, 0, 95, 0);
+                beam.addColorStop(0, techLv >= 3 ? 'rgba(56, 189, 248, 0.28)' : 'rgba(254, 240, 138, 0.22)');
+                beam.addColorStop(1, 'rgba(0, 0, 0, 0)');
+                ctx.fillStyle = beam;
+                ctx.beginPath();
+                ctx.moveTo(10, -4);
+                ctx.lineTo(95, -26);
+                ctx.lineTo(95, 26);
+                ctx.lineTo(10, 4);
+                ctx.closePath();
+                ctx.fill();
+
+                // K6/K3 중기관총 -> 강화 시 플라즈마 레일건
+                ctx.fillStyle = techLv >= 2 ? '#0f172a' : '#18181b';
+                ctx.fillRect(0, -2.5, techLv >= 3 ? 34 : 28, 5);
+                if (techLv >= 2) {
+                    ctx.fillStyle = techLv >= 4 ? '#38bdf8' : '#34d399';
+                    ctx.fillRect(4, -1.2, techLv >= 3 ? 28 : 22, 2.4);
+                }
+                if (techLv >= 4) {
+                    // 트윈 레일 확장
+                    ctx.fillStyle = '#0284c7';
+                    ctx.fillRect(8, -5.5, 22, 2);
+                    ctx.fillRect(8, 3.5, 22, 2);
+                }
+                ctx.fillStyle = techLv >= 2 ? '#334155' : '#3f3f46';
+                ctx.fillRect(-4, -5, 12, 10);
+
+                // 사수 (강화 시 미래형 엑소슈트 & 네온 바이저)
+                ctx.fillStyle = techLv >= 2 ? '#1e293b' : '#5c6652';
+                ctx.beginPath();
+                ctx.ellipse(-6, 0, 7, 9, 0, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.fillStyle = techLv >= 2 ? '#0f172a' : '#4a5342';
+                ctx.strokeStyle = techLv >= 2 ? '#38bdf8' : '#1c2419';
+                ctx.lineWidth = 1.2;
+                ctx.beginPath();
+                ctx.arc(-5, 0, 5.5, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.stroke();
+                // 방탄모 위 고글/바이저
+                ctx.fillStyle = techLv >= 2 ? '#38bdf8' : '#1f2937';
+                ctx.fillRect(-2, -4, 3, 8);
+
+                // 총구 화염
+                if (t.muzzleFlash > 0) {
+                    ctx.fillStyle = techLv >= 3 ? '#38bdf8' : '#fef08a';
+                    ctx.beginPath();
+                    ctx.arc(techLv >= 3 ? 37 : 31, 0, 8 * (t.muzzleFlash / 0.08), 0, Math.PI * 2);
+                    ctx.fill();
+                }
+                ctx.restore();
+            }
+        };
+
+        // =========================================================================
+        // 6. SOLDIER: 대한민국 국군 2인 분대 (화강암 디지털 전투복 + K2 소총)
+        // =========================================================================
+        const SOLDIER = {
+            create(x, y) {
+                return { x, y, angle: 0, cooldown: 0, muzzleFlash: 0, radius: CONFIG.UNITS.soldier.radius };
+            },
+            getStats() {
+                const base = CONFIG.UNITS.soldier;
+                return {
+                    damage: base.damage + (state.upgrades.soldierDmg - 1) * CONFIG.UPGRADES.soldierDmg.bonus,
+                    range: base.range,
+                    fireRate: base.fireRate,
+                    bulletSpeed: base.bulletSpeed
+                };
+            },
+            update(s, dt) {
+                if (s.muzzleFlash > 0) s.muzzleFlash -= dt;
+                if (s.cooldown > 0) { s.cooldown -= dt; return; }
+                const stats = this.getStats();
+                const target = COMBAT.findTarget(s.x, s.y, stats.range);
+                if (target) {
+                    s.angle = Math.atan2(target.y - s.y, target.x - s.x);
+                    COMBAT.fireBullet(s.x + Math.cos(s.angle) * 18, s.y + Math.sin(s.angle) * 18, target, stats.damage, stats.bulletSpeed, '#fde047');
+                    s.cooldown = stats.fireRate;
+                    s.muzzleFlash = 0.07;
+                }
+            },
+            draw(s) {
+                const lv = state.upgrades.soldierDmg;
+                ctx.save();
+                ctx.translate(s.x, s.y);
+
+                // 강화 직후 몸이 빛나는 이펙트
+                if (state.upgradeGlow.soldier > 0) {
+                    const gAlpha = Math.min(1, state.upgradeGlow.soldier);
+                    ctx.save();
+                    ctx.shadowColor = '#fde047';
+                    ctx.shadowBlur = 20 * gAlpha;
+                    ctx.strokeStyle = `rgba(253, 224, 71, ${gAlpha * 0.9})`;
+                    ctx.lineWidth = 3.5;
+                    ctx.beginPath();
+                    ctx.arc(0, 0, 22 + (1 - gAlpha) * 12, 0, Math.PI * 2);
+                    ctx.stroke();
+                    ctx.restore();
+                }
+
+                // 강화 시 전술 홀로그램 발판
+                if (lv >= 2) {
+                    ctx.strokeStyle = lv >= 4 ? 'rgba(56, 189, 248, 0.7)' : 'rgba(52, 211, 153, 0.55)';
+                    ctx.lineWidth = 1.5;
+                    ctx.beginPath();
+                    ctx.ellipse(0, 2, 18, 13, 0, 0, Math.PI * 2);
+                    ctx.stroke();
+                }
+
+                // 그림자
+                ctx.fillStyle = 'rgba(0,0,0,0.45)';
+                ctx.beginPath();
+                ctx.ellipse(2, 6, 17, 11, 0, 0, Math.PI * 2);
+                ctx.fill();
+
+                ctx.rotate(s.angle);
+                // 모래주머니 엄폐물 -> 강화 시 에너지 바리케이드
+                ctx.fillStyle = lv >= 3 ? '#0f172a' : '#9c9282';
+                ctx.strokeStyle = lv >= 3 ? '#38bdf8' : '#44403c';
+                ctx.lineWidth = 1.2;
+                ctx.beginPath();
+                ctx.roundRect(7, -14, 7, 28, lv >= 3 ? 2 : 3);
+                ctx.fill();
+                ctx.stroke();
+
+                // 2인 국군 분대 (강화 시 미래형 사이버 전투복)
+                [-6.8, 6.8].forEach((offsetY, idx) => {
+                    ctx.save();
+                    ctx.translate(-3, offsetY);
+                    // K2 소총 -> 강화 시 플라즈마 소총
+                    ctx.fillStyle = lv >= 2 ? '#0284c7' : '#0f172a';
+                    ctx.fillRect(3, 1.5, lv >= 3 ? 21 : 18, 2.8);
+                    if (lv >= 2) {
+                        ctx.fillStyle = '#38bdf8';
+                        ctx.fillRect(6, 2.1, lv >= 3 ? 16 : 12, 1.4);
+                    }
+                    // 몸통 (전투복 + 방탄조끼)
+                    ctx.fillStyle = lv >= 2 ? (idx === 0 ? '#1e293b' : '#0f172a') : (idx === 0 ? '#68705c' : '#5e6652');
+                    ctx.beginPath();
+                    ctx.ellipse(0, 0, 6.5, 7.5, 0, 0, Math.PI * 2);
+                    ctx.fill();
+                    // 방탄조끼 코어 포인트
+                    ctx.fillStyle = lv >= 3 ? '#38bdf8' : (lv >= 2 ? '#34d399' : '#3f4636');
+                    ctx.fillRect(-1, -4.5, 5, 9);
+                    // 방탄모
+                    ctx.fillStyle = lv >= 2 ? '#0f172a' : '#535c49';
+                    ctx.strokeStyle = lv >= 2 ? '#38bdf8' : '#1f261b';
+                    ctx.lineWidth = 1;
+                    ctx.beginPath();
+                    ctx.arc(0.5, 0, 4.9, 0, Math.PI * 2);
+                    ctx.fill();
+                    ctx.stroke();
+                    // 방탄모 위장 고글/네온 바이저
+                    ctx.fillStyle = lv >= 2 ? '#38bdf8' : '#27272a';
+                    ctx.fillRect(2.5, -3.5, 2.4, 7);
+                    // 총구 화염
+                    if (s.muzzleFlash > 0) {
+                        ctx.fillStyle = lv >= 2 ? '#38bdf8' : '#fde047';
+                        ctx.beginPath();
+                        ctx.arc(lv >= 3 ? 26 : 23, 3, 5 * (s.muzzleFlash / 0.07), 0, Math.PI * 2);
+                        ctx.fill();
+                    }
+                    ctx.restore();
+                });
+
+                ctx.restore();
+            }
+        };
+
+        // =========================================================================
+        // 6-2. BARBED: 철조망 장애물 (감속 + 지속 피해 + 내구도)
+        // =========================================================================
+        const BARBED = {
+            create(x, y) {
+                const cfg = CONFIG.UNITS.barbed;
+                return { x, y, radius: cfg.radius, hp: cfg.hp, maxHp: cfg.hp, hitFlash: 0 };
+            },
+            draw(o) {
+                ctx.save();
+                ctx.translate(o.x, o.y);
+
+                // 그림자
+                ctx.fillStyle = 'rgba(0,0,0,0.42)';
+                ctx.beginPath();
+                ctx.ellipse(2, 10, 24, 9, 0, 0, Math.PI * 2);
+                ctx.fill();
+
+                // 나무 말뚝 (양쪽 끝 + 중앙)
+                ctx.fillStyle = '#5c4033';
+                ctx.strokeStyle = '#292524';
+                ctx.lineWidth = 1;
+                [-18, 0, 18].forEach(px => {
+                    ctx.fillRect(px - 2.5, -12, 5, 22);
+                    ctx.strokeRect(px - 2.5, -12, 5, 22);
+                });
+
+                // 철조망 와이어 (X자 & 코일 느낌)
+                ctx.strokeStyle = o.hitFlash > 0 ? '#fca5a5' : '#d6d3d1';
+                ctx.lineWidth = 1.8;
+                ctx.beginPath();
+                for (let x = -18; x <= 12; x += 6) {
+                    ctx.moveTo(x, -8); ctx.lineTo(x + 6, 6);
+                    ctx.moveTo(x + 6, -8); ctx.lineTo(x, 6);
+                }
+                ctx.stroke();
+
+                // 체력바 (손상 시 표시)
+                if (o.hp < o.maxHp) {
+                    const bw = 38;
+                    ctx.fillStyle = 'rgba(0,0,0,0.75)';
+                    ctx.fillRect(-bw / 2, -20, bw, 4);
+                    ctx.fillStyle = '#f59e0b';
+                    ctx.fillRect(-bw / 2, -20, bw * Math.max(0, o.hp / o.maxHp), 4);
+                }
+
+                ctx.restore();
+            }
+        };
+
+        // =========================================================================
+        // 7. PLAYER: 유닛 배치 및 유효성 검사
+        // =========================================================================
+        const PLAYER = {
+            canPlace(x, y, type) {
+                if (!type) return false;
+                const r = CONFIG.UNITS[type].radius;
+                if (x < r + 20 || x > CONFIG.WORLD_WIDTH - r - 20 || y < r + 20 || y > CONFIG.WORLD_HEIGHT - r - 20) return false;
+                if (Math.hypot(x - CONFIG.BASE.x, y - CONFIG.BASE.y) < CONFIG.BASE.radius + r + 14) return false;
+                for (const t of state.towers) {
+                    if (Math.hypot(x - t.x, y - t.y) < t.radius + r + 6) return false;
+                }
+                for (const s of state.soldiers) {
+                    if (Math.hypot(x - s.x, y - s.y) < s.radius + r + 6) return false;
+                }
+                for (const o of state.obstacles) {
+                    if (Math.hypot(x - o.x, y - o.y) < o.radius + r + 4) return false;
+                }
+                for (const b of state.ruins) {
+                    if (x > b.x - r && x < b.x + b.w + r && y > b.y - r && y < b.y + b.h + r) return false;
+                }
+                return true;
+            },
+            place(x, y, type) {
+                const cfg = CONFIG.UNITS[type];
+                if (!cfg) return;
+                if (type === 'barbed' && state.obstacles.length >= cfg.maxCount) {
+                    UI.toast(`철조망은 최대 ${cfg.maxCount}개까지만 설치할 수 있습니다!`);
+                    return;
+                }
+                if (state.resources < cfg.cost) {
+                    UI.toast('자원이 부족합니다!');
+                    return;
+                }
+                if (!this.canPlace(x, y, type)) {
+                    UI.toast('해당 위치에는 배치할 수 없습니다.');
+                    return;
+                }
+                state.resources -= cfg.cost;
+                if (type === 'tower') state.towers.push(TOWER.create(x, y));
+                if (type === 'soldier') state.soldiers.push(SOLDIER.create(x, y));
+                if (type === 'barbed') state.obstacles.push(BARBED.create(x, y));
+                COMBAT.spawnBurst(x, y, cfg.color, 10);
+                UI.update();
+            },
+            drawPreview() {
+                if (!state.selectedPlaceType) return;
+                const { worldX: x, worldY: y } = state.mouse;
+                const ok = this.canPlace(x, y, state.selectedPlaceType);
+                ctx.save();
+                if (state.selectedPlaceType !== 'barbed') {
+                    const range = state.selectedPlaceType === 'tower' ? TOWER.getStats().range : SOLDIER.getStats().range;
+                    ctx.beginPath();
+                    ctx.arc(x, y, range, 0, Math.PI * 2);
+                    ctx.fillStyle = ok ? 'rgba(16, 185, 129, 0.12)' : 'rgba(239, 68, 68, 0.14)';
+                    ctx.fill();
+                    ctx.strokeStyle = ok ? 'rgba(52, 211, 153, 0.65)' : 'rgba(248, 113, 113, 0.75)';
+                    ctx.lineWidth = 2;
+                    ctx.setLineDash([8, 6]);
+                    ctx.stroke();
+                }
+
+                ctx.beginPath();
+                ctx.arc(x, y, CONFIG.UNITS[state.selectedPlaceType].radius, 0, Math.PI * 2);
+                ctx.fillStyle = ok ? 'rgba(16, 185, 129, 0.45)' : 'rgba(239, 68, 68, 0.5)';
+                ctx.fill();
+                ctx.restore();
+            }
+        };
+
+        // =========================================================================
+        // 8. ZOMBIE & BOSS: 좀비 AI 및 보스 패턴
+        // =========================================================================
+        const ZOMBIE = {
+            spawn(type) {
+                const cfg = CONFIG.ZOMBIES[type];
+                // 1웨이브당 좀비 체력/공격력 0.7배씩 상승 + 기본 체력 15% 추가 증가
+                const waveMult = 1 + state.wave.index * 0.7;
+                const hp = Math.round(cfg.hp * 1.15 * waveMult);
+                // 단일 라인: 왼쪽(서쪽) 도로에서만 좀비 등장
+                const x = 20;
+                const y = 435 + Math.random() * 130;
+
+                state.zombies.push({
+                    type, x, y, hp, maxHp: hp, speed: cfg.speed,
+                    damage: Math.round(cfg.damage * waveMult), reward: cfg.reward, radius: cfg.radius,
+                    color: cfg.color, isBoss: !!cfg.isBoss, isFinal: !!cfg.isFinal,
+                    hitFlash: 0, specialTimer: 4.5, wobble: Math.random() * Math.PI * 2
+                });
+            },
+            update(z, dt) {
+                if (z.hitFlash > 0) z.hitFlash -= dt;
+                z.wobble += dt * 7;
+
+                // 철조망 장애물 충돌 체크 (감속 + 지속 피해 + 철조망 내구도 감소)
+                let speedMult = 1;
+                const bCfg = CONFIG.UNITS.barbed;
+                for (let i = state.obstacles.length - 1; i >= 0; i--) {
+                    const o = state.obstacles[i];
+                    if (o.hitFlash > 0) o.hitFlash -= dt;
+                    if (Math.hypot(z.x - o.x, z.y - o.y) < z.radius + o.radius + 4) {
+                        speedMult = Math.min(speedMult, bCfg.slowFactor);
+                        z.hp -= bCfg.dps * dt;
+                        o.hp -= z.damage * 0.55 * dt;
+                        o.hitFlash = 0.08;
+                        if (o.hp <= 0) {
+                            COMBAT.spawnBurst(o.x, o.y, '#a8a29e', 10);
+                            state.obstacles.splice(i, 1);
+                            UI.toast('철조망이 파괴되었습니다!');
+                        }
+                    }
+                }
+                if (z.hp <= 0) {
+                    state.resources += z.reward;
+                    COMBAT.spawnBurst(z.x, z.y, z.color, z.isBoss ? 24 : 8);
+                    const idx = state.zombies.indexOf(z);
+                    if (idx !== -1) state.zombies.splice(idx, 1);
+                    return;
+                }
+
+                const dx = CONFIG.BASE.x - z.x;
+                const dy = CONFIG.BASE.y - z.y;
+                const dist = Math.hypot(dx, dy);
+
+                if (dist > CONFIG.BASE.radius + z.radius) {
+                    z.x += (dx / dist) * z.speed * speedMult * dt;
+                    z.y += (dy / dist) * z.speed * speedMult * dt;
+                } else {
+                    // 기지 공격
+                    state.base.hp -= z.damage * dt;
+                    state.base.hitFlash = 0.2;
+                    if (state.base.hp <= 0) {
+                        state.base.hp = 0;
+                        GAME_STATE.setDefeat();
+                    }
+                }
+
+                // 보스 특수 패턴: 졸개 좀비 소환
+                if (z.isBoss) {
+                    BOSS.updatePattern(z, dt);
+                }
+            },
+            draw(z) {
+                ctx.save();
+                ctx.translate(z.x, z.y);
+
+                const angle = Math.atan2(CONFIG.BASE.y - z.y, CONFIG.BASE.x - z.x);
+                const sway = Math.sin(z.wobble) * 1.6;
+
+                // 그림자
+                ctx.fillStyle = 'rgba(0,0,0,0.48)';
+                ctx.beginPath();
+                ctx.ellipse(2, z.radius * 0.55, z.radius * 0.95, z.radius * 0.55, 0, 0, Math.PI * 2);
+                ctx.fill();
+
+                ctx.save();
+                ctx.rotate(angle);
+
+                // 앞으로 뻗은 좀비 팔
+                ctx.strokeStyle = z.hitFlash > 0 ? '#ffffff' : (z.isBoss ? '#7f1d1d' : '#65a30d');
+                ctx.lineWidth = z.isBoss ? 7 : 3.5;
+                ctx.lineCap = 'round';
+                ctx.beginPath();
+                ctx.moveTo(0, -z.radius * 0.65);
+                ctx.lineTo(z.radius * 1.05, -z.radius * 0.45 + sway);
+                ctx.moveTo(0, z.radius * 0.65);
+                ctx.lineTo(z.radius * 1.05, z.radius * 0.45 - sway);
+                ctx.stroke();
+
+                // 몸통 (어깨)
+                ctx.fillStyle = z.hitFlash > 0 ? '#ffffff' : z.color;
+                ctx.strokeStyle = z.isBoss ? '#fca5a5' : '#1a2e05';
+                ctx.lineWidth = z.isBoss ? 2.5 : 1.5;
+                ctx.beginPath();
+                ctx.ellipse(-2, 0, z.radius * 0.72, z.radius * 0.95, 0, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.stroke();
+
+                // 특수 좀비 독성 주머니
+                if (z.type === 'spitter') {
+                    ctx.fillStyle = '#2dd4bf';
+                    ctx.beginPath();
+                    ctx.arc(-z.radius * 0.45, -z.radius * 0.35, 5, 0, Math.PI * 2);
+                    ctx.arc(-z.radius * 0.45, z.radius * 0.35, 5, 0, Math.PI * 2);
+                    ctx.fill();
+                }
+
+                // 보스 어깨 가시
+                if (z.isBoss) {
+                    ctx.fillStyle = '#fca5a5';
+                    ctx.beginPath();
+                    ctx.arc(-4, -z.radius * 0.85, 6, 0, Math.PI * 2);
+                    ctx.arc(-4, z.radius * 0.85, 6, 0, Math.PI * 2);
+                    ctx.fill();
+                }
+
+                // 머리
+                ctx.fillStyle = z.hitFlash > 0 ? '#ffffff' : (z.isBoss ? '#991b1b' : '#84a98c');
+                ctx.beginPath();
+                ctx.arc(z.radius * 0.25, sway * 0.3, z.radius * 0.56, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.stroke();
+
+                // 빛나는 눈
+                ctx.fillStyle = z.isBoss ? '#fef08a' : (z.type === 'fast' ? '#f97316' : '#ef4444');
+                ctx.beginPath();
+                ctx.arc(z.radius * 0.55, -z.radius * 0.18 + sway * 0.3, z.isBoss ? 3.5 : 2, 0, Math.PI * 2);
+                ctx.arc(z.radius * 0.55, z.radius * 0.18 + sway * 0.3, z.isBoss ? 3.5 : 2, 0, Math.PI * 2);
+                ctx.fill();
+
+                ctx.restore();
+
+                // 체력바
+                if (z.hp < z.maxHp || z.isBoss) {
+                    const bw = z.radius * 2.2;
+                    ctx.fillStyle = '#09090b';
+                    ctx.fillRect(-bw / 2, -z.radius - 12, bw, 5);
+                    ctx.fillStyle = z.isBoss ? '#ef4444' : '#22c55e';
+                    ctx.fillRect(-bw / 2, -z.radius - 12, bw * Math.max(0, z.hp / z.maxHp), 5);
+                }
+
+                ctx.restore();
+            }
+        };
+
+        const BOSS = {
+            updatePattern(z, dt) {
+                z.specialTimer -= dt;
+                if (z.specialTimer <= 0) {
+                    z.specialTimer = z.isFinal ? 5.5 : 7.0;
+                    const count = z.isFinal ? 3 : 2;
+                    for (let i = 0; i < count; i++) {
+                        state.zombies.push({
+                            type: 'fast',
+                            x: z.x + (Math.random() - 0.5) * 60,
+                            y: z.y + (Math.random() - 0.5) * 60,
+                            hp: CONFIG.ZOMBIES.fast.hp,
+                            maxHp: CONFIG.ZOMBIES.fast.hp,
+                            speed: CONFIG.ZOMBIES.fast.speed,
+                            damage: CONFIG.ZOMBIES.fast.damage,
+                            reward: CONFIG.ZOMBIES.fast.reward,
+                            radius: CONFIG.ZOMBIES.fast.radius,
+                            color: CONFIG.ZOMBIES.fast.color,
+                            hitFlash: 0, wobble: Math.random() * 6
+                        });
+                    }
+                    COMBAT.spawnBurst(z.x, z.y, '#ef4444', 14);
+                    UI.toast('⚠️ 보스가 빠른 좀비를 소환했습니다!');
+                }
+            }
+        };
+
+        // =========================================================================
+        // 9. COMBAT: 타겟팅, 탄환, 피격 이펙트
+        // =========================================================================
+        const COMBAT = {
+            findTarget(x, y, range) {
+                let best = null, bestDist = range;
+                for (const z of state.zombies) {
+                    const d = Math.hypot(z.x - x, z.y - y);
+                    if (d <= bestDist) {
+                        bestDist = d;
+                        best = z;
+                    }
+                }
+                return best;
+            },
+            fireBullet(x, y, target, damage, speed, color) {
+                const angle = Math.atan2(target.y - y, target.x - x);
+                state.bullets.push({
+                    x, y, vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed,
+                    damage, color, life: 1.5
+                });
+            },
+            spawnBurst(x, y, color, count) {
+                for (let i = 0; i < count; i++) {
+                    const a = Math.random() * Math.PI * 2;
+                    const sp = 40 + Math.random() * 140;
+                    state.particles.push({
+                        x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp,
+                        color, life: 0.35 + Math.random() * 0.25, size: 2 + Math.random() * 3
+                    });
+                }
+            },
+            updateBullets(dt) {
+                for (let i = state.bullets.length - 1; i >= 0; i--) {
+                    const b = state.bullets[i];
+                    b.x += b.vx * dt;
+                    b.y += b.vy * dt;
+                    b.life -= dt;
+
+                    let hit = false;
+                    for (let j = state.zombies.length - 1; j >= 0; j--) {
+                        const z = state.zombies[j];
+                        if (Math.hypot(b.x - z.x, b.y - z.y) <= z.radius + 5) {
+                            z.hp -= b.damage;
+                            z.hitFlash = 0.08;
+                            this.spawnBurst(b.x, b.y, '#ef4444', 4);
+                            if (z.hp <= 0) {
+                                state.resources += z.reward;
+                                this.spawnBurst(z.x, z.y, z.color, z.isBoss ? 24 : 8);
+                                state.zombies.splice(j, 1);
+                            }
+                            hit = true;
+                            break;
+                        }
+                    }
+                    if (hit || b.life <= 0) state.bullets.splice(i, 1);
+                }
+            },
+            updateParticles(dt) {
+                for (let i = state.particles.length - 1; i >= 0; i--) {
+                    const p = state.particles[i];
+                    p.x += p.vx * dt;
+                    p.y += p.vy * dt;
+                    p.life -= dt;
+                    if (p.life <= 0) state.particles.splice(i, 1);
+                }
+            }
+        };
+
+        // =========================================================================
+        // 10. WAVE: 웨이브 및 자동 스킵 관리
+        // =========================================================================
+        const WAVE = {
+            startNext() {
+                if (state.mode !== 'PREP') return;
+                const w = CONFIG.WAVES[state.wave.index];
+                if (!w) return;
+                state.wave.spawnQueue = [];
+                w.spawns.forEach(group => {
+                    for (let i = 0; i < group.count; i++) {
+                        state.wave.spawnQueue.push({ type: group.type, interval: group.interval });
+                    }
+                });
+                state.wave.spawnTimer = 0.2;
+                state.autoWaveTimer = 0;
+                state.mode = 'WAVE';
+                UI.toast(`웨이브 ${state.wave.index + 1} 시작!`);
+                UI.update();
+            },
+            update(dt) {
+                if (state.mode === 'PREP' && state.autoWave) {
+                    state.autoWaveTimer -= dt;
+                    if (state.autoWaveTimer <= 0) {
+                        this.startNext();
+                    }
+                    return;
+                }
+                if (state.mode !== 'WAVE') return;
+                if (state.wave.spawnQueue.length > 0) {
+                    state.wave.spawnTimer -= dt;
+                    if (state.wave.spawnTimer <= 0) {
+                        const next = state.wave.spawnQueue.shift();
+                        ZOMBIE.spawn(next.type);
+                        state.wave.spawnTimer = next.interval;
+                    }
+                } else if (state.zombies.length === 0) {
+                    if (state.wave.index + 1 >= CONFIG.WAVES.length) {
+                        GAME_STATE.setVictory();
+                    } else {
+                        state.wave.index++;
+                        state.resources += CONFIG.WAVE_CLEAR_BONUS;
+                        state.mode = 'PREP';
+                        state.autoWaveTimer = 2.0;
+                        UI.toast(`웨이브 클리어! (+${CONFIG.WAVE_CLEAR_BONUS} 자원)${state.autoWave ? ' · 자동 진행 대기 중...' : ''}`);
+                        UI.update();
+                    }
+                }
+            }
+        };
+
+        // =========================================================================
+        // 11. UPGRADE: 업그레이드 시스템
+        // =========================================================================
+        const UPGRADE = {
+            getCost(key) {
+                const cfg = CONFIG.UPGRADES[key];
+                const lv = state.upgrades[key];
+                return cfg.baseCost + (lv - 1) * cfg.step;
+            },
+            buy(key) {
+                const cfg = CONFIG.UPGRADES[key];
+                if (state.upgrades[key] >= cfg.maxLv) {
+                    UI.toast('이미 최대 레벨입니다.');
+                    return;
+                }
+                const cost = this.getCost(key);
+                if (state.resources < cost) {
+                    UI.toast('자원이 부족합니다!');
+                    return;
+                }
+                state.resources -= cost;
+                state.upgrades[key]++;
+                if (key === 'towerDmg' || key === 'towerRng') {
+                    state.upgradeGlow.tower = 1.2;
+                    state.towers.forEach(t => COMBAT.spawnBurst(t.x, t.y, '#38bdf8', 10));
+                } else {
+                    state.upgradeGlow.soldier = 1.2;
+                    state.soldiers.forEach(s => COMBAT.spawnBurst(s.x, s.y, '#fde047', 10));
+                }
+                UI.toast('업그레이드 완료!');
+                UI.update();
+            }
+        };
+
+        // =========================================================================
+        // 11-2. MISSILE: 하늘에서 낙하하는 미사일 포격 시스템
+        // =========================================================================
+        const MISSILE = {
+            getDamage() {
+                return CONFIG.MISSILE.baseDamage + state.wave.index * CONFIG.MISSILE.waveBonus;
+            },
+            launch() {
+                if (state.mode !== 'PREP' && state.mode !== 'WAVE') return;
+                if (state.resources < CONFIG.MISSILE.cost) {
+                    UI.toast(`자원이 부족합니다! (필요: ⚙️ ${CONFIG.MISSILE.cost})`);
+                    return;
+                }
+                state.resources -= CONFIG.MISSILE.cost;
+
+                // 좀비가 가장 많은 위치(없으면 서쪽 도로 중앙)를 조준
+                let tx = 440, ty = 500;
+                if (state.zombies.length > 0) {
+                    let bestCount = -1;
+                    for (const z of state.zombies) {
+                        let count = 0;
+                        for (const o of state.zombies) {
+                            if (Math.hypot(z.x - o.x, z.y - o.y) <= CONFIG.MISSILE.radius) count++;
+                        }
+                        if (count > bestCount) { bestCount = count; tx = z.x; ty = z.y; }
+                    }
+                }
+                state.missiles.push({
+                    tx, ty,
+                    startX: tx + 180,
+                    startY: ty - 520,
+                    elapsed: 0,
+                    duration: CONFIG.MISSILE.fallDuration,
+                    damage: this.getDamage(),
+                    radius: CONFIG.MISSILE.radius
+                });
+                UI.toast(`🚀 미사일 발사! (예상 피해: ${this.getDamage()})`);
+                UI.update();
+            },
+            update(dt) {
+                for (let i = state.missiles.length - 1; i >= 0; i--) {
+                    const m = state.missiles[i];
+                    m.elapsed += dt;
+                    if (m.elapsed >= m.duration) {
+                        // 폭발 판정
+                        state.explosions.push({ x: m.tx, y: m.ty, radius: m.radius, life: 0.75, maxLife: 0.75 });
+                        COMBAT.spawnBurst(m.tx, m.ty, '#f97316', 28);
+                        COMBAT.spawnBurst(m.tx, m.ty, '#fef08a', 16);
+                        for (let j = state.zombies.length - 1; j >= 0; j--) {
+                            const z = state.zombies[j];
+                            if (Math.hypot(z.x - m.tx, z.y - m.ty) <= m.radius + z.radius) {
+                                z.hp -= m.damage;
+                                z.hitFlash = 0.18;
+                                if (z.hp <= 0) {
+                                    state.resources += z.reward;
+                                    COMBAT.spawnBurst(z.x, z.y, z.color, z.isBoss ? 24 : 8);
+                                    state.zombies.splice(j, 1);
+                                }
+                            }
+                        }
+                        state.missiles.splice(i, 1);
+                    }
+                }
+                for (let i = state.explosions.length - 1; i >= 0; i--) {
+                    state.explosions[i].life -= dt;
+                    if (state.explosions[i].life <= 0) state.explosions.splice(i, 1);
+                }
+            },
+            draw() {
+                // 낙하 중인 미사일 및 조준원
+                state.missiles.forEach(m => {
+                    const t = Math.min(1, m.elapsed / m.duration);
+                    const ease = t * t;
+                    const x = m.startX + (m.tx - m.startX) * ease;
+                    const y = m.startY + (m.ty - m.startY) * ease;
+
+                    // 목표 지점 경고원
+                    ctx.save();
+                    ctx.strokeStyle = `rgba(239, 68, 68, ${0.4 + 0.5 * t})`;
+                    ctx.lineWidth = 3;
+                    ctx.setLineDash([8, 6]);
+                    ctx.beginPath();
+                    ctx.arc(m.tx, m.ty, m.radius * (1.15 - 0.15 * t), 0, Math.PI * 2);
+                    ctx.stroke();
+                    ctx.fillStyle = `rgba(239, 68, 68, ${0.08 + 0.18 * t})`;
+                    ctx.fill();
+                    ctx.restore();
+
+                    // 미사일 본체 & 화염 꼬리
+                    ctx.save();
+                    ctx.translate(x, y);
+                    const angle = Math.atan2(m.ty - m.startY, m.tx - m.startX);
+                    ctx.rotate(angle);
+                    ctx.fillStyle = '#f97316';
+                    ctx.beginPath();
+                    ctx.moveTo(-14, -5); ctx.lineTo(-42, 0); ctx.lineTo(-14, 5);
+                    ctx.closePath();
+                    ctx.fill();
+                    ctx.fillStyle = '#e2e8f0';
+                    ctx.fillRect(-14, -4.5, 24, 9);
+                    ctx.fillStyle = '#dc2626';
+                    ctx.beginPath();
+                    ctx.moveTo(10, -4.5); ctx.lineTo(22, 0); ctx.lineTo(10, 4.5);
+                    ctx.closePath();
+                    ctx.fill();
+                    ctx.restore();
+                });
+
+                // 폭발 충격파 & 화염구
+                state.explosions.forEach(ex => {
+                    const p = 1 - ex.life / ex.maxLife;
+                    const alpha = Math.max(0, ex.life / ex.maxLife);
+                    ctx.save();
+                    ctx.translate(ex.x, ex.y);
+                    const g = ctx.createRadialGradient(0, 0, 8, 0, 0, ex.radius * (0.4 + p * 0.7));
+                    g.addColorStop(0, `rgba(254, 240, 138, ${alpha})`);
+                    g.addColorStop(0.45, `rgba(249, 115, 22, ${alpha * 0.85})`);
+                    g.addColorStop(1, 'rgba(127, 29, 29, 0)');
+                    ctx.fillStyle = g;
+                    ctx.beginPath();
+                    ctx.arc(0, 0, ex.radius * (0.4 + p * 0.7), 0, Math.PI * 2);
+                    ctx.fill();
+
+                    ctx.strokeStyle = `rgba(254, 243, 199, ${alpha})`;
+                    ctx.lineWidth = 6 * alpha;
+                    ctx.beginPath();
+                    ctx.arc(0, 0, ex.radius * (0.25 + p * 0.85), 0, Math.PI * 2);
+                    ctx.stroke();
+                    ctx.restore();
+                });
+            }
+        };
+
+        // =========================================================================
+        // 12. GAME_STATE: 초기화 / 시작 / 승리 / 패배
+        // =========================================================================
+        const GAME_STATE = {
+            reset() {
+                state.resources = CONFIG.START_RESOURCES;
+                state.base.hp = CONFIG.BASE.maxHp;
+                state.base.hitFlash = 0;
+                state.upgrades = { towerDmg: 1, towerRng: 1, soldierDmg: 1 };
+                state.towers = [
+                    TOWER.create(650, 400),
+                    TOWER.create(950, 600)
+                ];
+                state.soldiers = [
+                    SOLDIER.create(650, 600),
+                    SOLDIER.create(950, 400)
+                ];
+                state.obstacles = [];
+                state.zombies = [];
+                state.bullets = [];
+                state.particles = [];
+                state.missiles = [];
+                state.explosions = [];
+                state.upgradeGlow = { tower: 0, soldier: 0 };
+                state.wave = { index: 0, spawnQueue: [], spawnTimer: 0 };
+                state.selectedPlaceType = null;
+                state.autoWaveTimer = 1.5;
+                state.mode = 'PREP';
+                document.getElementById('uiModal').classList.add('hidden');
+                UI.update();
+            },
+            setVictory() {
+                state.mode = 'VICTORY';
+                document.getElementById('modalTitle').textContent = 'VICTORY!';
+                document.getElementById('modalTitle').className = 'font-title text-4xl text-emerald-400 mb-2';
+                document.getElementById('modalSubtitle').innerHTML = '모든 좀비 웨이브와 최종 보스를 격퇴했습니다!<br>생존자 기지가 안전하게 보호되었습니다.';
+                document.getElementById('btnModalAction').textContent = '다시 플레이';
+                document.getElementById('uiModal').classList.remove('hidden');
+            },
+            setDefeat() {
+                state.mode = 'DEFEAT';
+                document.getElementById('modalTitle').textContent = 'BASE DESTROYED';
+                document.getElementById('modalTitle').className = 'font-title text-4xl text-rose-500 mb-2';
+                document.getElementById('modalSubtitle').innerHTML = '생존자 기지가 좀비 떼에 의해 함락되었습니다.<br>전열을 가다듬고 다시 도전하세요.';
+                document.getElementById('btnModalAction').textContent = '재도전';
+                document.getElementById('uiModal').classList.remove('hidden');
+            }
+        };
+
+        // =========================================================================
+        // 13. UI: 인터페이스 업데이트
+        // =========================================================================
+        const UI = {
+            toastTimer: null,
+            positionHudPanels() {
+                const toScreen = (wx, wy) => ({
+                    x: state.view.offsetX + wx * state.view.scale,
+                    y: state.view.offsetY + wy * state.view.scale * 0.86
+                });
+
+                const statusEl = document.getElementById('uiStatusPanel');
+                if (statusEl) {
+                    // 왼쪽 빨간 지붕집(x: 180, w: 150, y: 120) 중심 조금 위
+                    const p = toScreen(180 + 75, 120 - 14);
+                    statusEl.style.left = `${p.x}px`;
+                    statusEl.style.top = `${Math.max(58, p.y)}px`;
+                }
+
+                const ctrlEl = document.getElementById('uiControlPanel');
+                if (ctrlEl) {
+                    // 오른쪽 빨간 지붕집(x: 1280, w: 140, y: 130) 중심 조금 위
+                    const p = toScreen(1280 + 70, 130 - 14);
+                    ctrlEl.style.left = `${p.x}px`;
+                    ctrlEl.style.top = `${Math.max(58, p.y)}px`;
+                }
+
+                const barbedEl = document.getElementById('uiBarbedPanel');
+                if (barbedEl) {
+                    // 왼쪽 하단 건물(x: 190, w: 155, y: 740, h: 90) 바로 밑
+                    const p = toScreen(190 + 77.5, 740 + 90 + 46);
+                    barbedEl.style.left = `${p.x}px`;
+                    barbedEl.style.top = `${Math.min(window.innerHeight - 54, p.y)}px`;
+                }
+
+                const missileEl = document.getElementById('uiMissilePanel');
+                if (missileEl) {
+                    // 오른쪽 하단 빨간 지붕집(x: 1290, w: 145, y: 730, h: 88) 바로 밑
+                    const p = toScreen(1290 + 72.5, 730 + 88 + 46);
+                    missileEl.style.left = `${p.x}px`;
+                    missileEl.style.top = `${Math.min(window.innerHeight - 54, p.y)}px`;
+                }
+            },
+            toast(msg) {
+                const el = document.getElementById('uiToast');
+                el.querySelector('div').textContent = msg;
+                el.style.opacity = '1';
+                clearTimeout(this.toastTimer);
+                this.toastTimer = setTimeout(() => { el.style.opacity = '0'; }, 2200);
+            },
+            update() {
+                this.positionHudPanels();
+                const hpPct = Math.max(0, (state.base.hp / state.base.maxHp) * 100);
+                document.getElementById('uiBaseHpBar').style.width = hpPct + '%';
+                document.getElementById('uiBaseHpText').textContent = `${Math.ceil(state.base.hp)} / ${state.base.maxHp}`;
+                document.getElementById('uiWave').textContent = `${Math.min(state.wave.index + 1, CONFIG.WAVES.length)} / ${CONFIG.WAVES.length}`;
+                document.getElementById('uiZombiesLeft').textContent = state.zombies.length + state.wave.spawnQueue.length;
+                document.getElementById('uiResource').textContent = state.resources;
+
+                const btnWave = document.getElementById('btnStartWave');
+                btnWave.disabled = state.mode !== 'PREP';
+                document.getElementById('btnStartWaveText').textContent =
+                    state.mode === 'WAVE'
+                        ? '전투 진행 중'
+                        : (state.autoWave ? `자동 (${Math.max(0, state.autoWaveTimer).toFixed(1)}s)` : '웨이브 시작');
+
+                const btnAuto = document.getElementById('btnAutoWave');
+                btnAuto.classList.toggle('active', state.autoWave);
+                document.getElementById('btnAutoWaveText').textContent = state.autoWave ? '자동: ON' : '자동: OFF';
+
+                document.getElementById('btnPlaceTower').classList.toggle('active', state.selectedPlaceType === 'tower');
+                document.getElementById('btnPlaceSoldier').classList.toggle('active', state.selectedPlaceType === 'soldier');
+                const btnBarbed = document.getElementById('btnPlaceBarbed');
+                if (btnBarbed) {
+                    btnBarbed.classList.toggle('active', state.selectedPlaceType === 'barbed');
+                    btnBarbed.innerHTML = `<span class="text-xs font-bold text-amber-200">🪢 철조망 (${state.obstacles.length}/${CONFIG.UNITS.barbed.maxCount})</span><span class="text-[11px] text-amber-300 font-medium">⚙️ ${CONFIG.UNITS.barbed.cost}</span>`;
+                }
+
+                // 업그레이드 버튼 레벨 및 비용 텍스트 갱신
+                const updateUpgBtn = (key, metaId, btnId) => {
+                    const lv = state.upgrades[key];
+                    const cfg = CONFIG.UPGRADES[key];
+                    const metaEl = document.getElementById(metaId);
+                    const btnEl = document.getElementById(btnId);
+                    if (!metaEl || !btnEl) return;
+                    if (lv >= cfg.maxLv) {
+                        metaEl.textContent = `Lv.${lv} · MAX`;
+                        btnEl.disabled = true;
+                    } else {
+                        metaEl.textContent = `Lv.${lv} · ⚙️${UPGRADE.getCost(key)}`;
+                        btnEl.disabled = false;
+                    }
+                };
+                updateUpgBtn('towerDmg', 'uiUpgTowerDmgMeta', 'btnUpgTowerDmg');
+                updateUpgBtn('towerRng', 'uiUpgTowerRngMeta', 'btnUpgTowerRng');
+                updateUpgBtn('soldierDmg', 'uiUpgSoldierDmgMeta', 'btnUpgSoldierDmg');
+            }
+        };
+
+        // =========================================================================
+        // 14. INPUT: 마우스, 키보드, 버튼 이벤트
+        // =========================================================================
+        const INPUT = {
+            init() {
+                window.addEventListener('resize', () => {
+                    MAP.resize();
+                    UI.positionHudPanels();
+                });
+
+                canvas.addEventListener('mousemove', e => {
+                    state.mouse.x = e.clientX;
+                    state.mouse.y = e.clientY;
+                    const w = MAP.screenToWorld(e.clientX, e.clientY);
+                    state.mouse.worldX = w.x;
+                    state.mouse.worldY = w.y;
+                });
+
+                canvas.addEventListener('click', e => {
+                    if (state.mode !== 'PREP' && state.mode !== 'WAVE') return;
+                    if (!state.selectedPlaceType) return;
+                    const w = MAP.screenToWorld(e.clientX, e.clientY);
+                    PLAYER.place(w.x, w.y, state.selectedPlaceType);
+                });
+
+                window.addEventListener('keydown', e => {
+                    if (e.key === 'Escape') {
+                        state.selectedPlaceType = null;
+                        UI.update();
+                    }
+                });
+
+                document.getElementById('btnModalAction').addEventListener('click', () => GAME_STATE.reset());
+                document.getElementById('btnRestartTop').addEventListener('click', () => GAME_STATE.reset());
+                document.getElementById('btnStartWave').addEventListener('click', () => WAVE.startNext());
+                document.getElementById('btnAutoWave').addEventListener('click', () => {
+                    state.autoWave = !state.autoWave;
+                    if (state.autoWave && state.mode === 'PREP') {
+                        state.autoWaveTimer = 1.5;
+                    }
+                    UI.toast(state.autoWave ? '자동 웨이브 스킵 활성화!' : '자동 웨이브 스킵 해제');
+                    UI.update();
+                });
+                document.getElementById('btnSpeed').addEventListener('click', e => {
+                    state.speedMult = state.speedMult === 1 ? 2 : 1;
+                    e.currentTarget.textContent = `${state.speedMult}x`;
+                    UI.toast(`게임 속도: ${state.speedMult}x`);
+                });
+
+                document.getElementById('btnPlaceTower').addEventListener('click', () => {
+                    state.selectedPlaceType = state.selectedPlaceType === 'tower' ? null : 'tower';
+                    UI.update();
+                });
+                document.getElementById('btnPlaceSoldier').addEventListener('click', () => {
+                    state.selectedPlaceType = state.selectedPlaceType === 'soldier' ? null : 'soldier';
+                    UI.update();
+                });
+                document.getElementById('btnPlaceBarbed').addEventListener('click', () => {
+                    state.selectedPlaceType = state.selectedPlaceType === 'barbed' ? null : 'barbed';
+                    UI.update();
+                });
+                document.getElementById('btnLaunchMissile').addEventListener('click', () => MISSILE.launch());
+                document.getElementById('btnCancelSelect').addEventListener('click', () => {
+                    state.selectedPlaceType = null;
+                    UI.update();
+                });
+
+                document.getElementById('btnUpgTowerDmg').addEventListener('click', () => UPGRADE.buy('towerDmg'));
+                document.getElementById('btnUpgTowerRng').addEventListener('click', () => UPGRADE.buy('towerRng'));
+                document.getElementById('btnUpgSoldierDmg').addEventListener('click', () => UPGRADE.buy('soldierDmg'));
+            }
+        };
+
+        // =========================================================================
+        // 15. GAME LOOP: update(), draw(), requestAnimationFrame()
+        // =========================================================================
+        let lastTime = 0;
+        let uiTick = 0;
+
+        function update(dt) {
+            state.time += dt;
+            if (state.base.hitFlash > 0) state.base.hitFlash -= dt;
+            if (state.upgradeGlow.tower > 0) state.upgradeGlow.tower = Math.max(0, state.upgradeGlow.tower - dt);
+            if (state.upgradeGlow.soldier > 0) state.upgradeGlow.soldier = Math.max(0, state.upgradeGlow.soldier - dt);
+
+            if (state.mode === 'PREP' || state.mode === 'WAVE') {
+                WAVE.update(dt);
+                state.towers.forEach(t => TOWER.update(t, dt));
+                state.soldiers.forEach(s => SOLDIER.update(s, dt));
+                state.zombies.forEach(z => ZOMBIE.update(z, dt));
+                COMBAT.updateBullets(dt);
+                COMBAT.updateParticles(dt);
+                MISSILE.update(dt);
+            }
+
+            uiTick += dt;
+            if (uiTick >= 0.1) {
+                uiTick = 0;
+                UI.update();
+            }
+        }
+
+        function draw() {
+            ctx.fillStyle = '#0b0f0c';
+            ctx.fillRect(0, 0, window.innerWidth, window.innerHeight);
+
+            ctx.save();
+            ctx.translate(state.view.offsetX, state.view.offsetY);
+            // 비스듬한 쿼터뷰 시점 스케일 적용
+            ctx.scale(state.view.scale, state.view.scale * 0.86);
+
+            MAP.draw();
+            BASE.draw();
+            state.obstacles.forEach(o => BARBED.draw(o));
+            state.towers.forEach(t => TOWER.draw(t));
+            state.soldiers.forEach(s => SOLDIER.draw(s));
+            state.zombies.forEach(z => ZOMBIE.draw(z));
+
+            state.bullets.forEach(b => {
+                ctx.fillStyle = b.color;
+                ctx.beginPath();
+                ctx.arc(b.x, b.y, 3.5, 0, Math.PI * 2);
+                ctx.fill();
+            });
+
+            state.particles.forEach(p => {
+                ctx.globalAlpha = Math.max(0, p.life * 2);
+                ctx.fillStyle = p.color;
+                ctx.beginPath();
+                ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+                ctx.fill();
+            });
+            ctx.globalAlpha = 1;
+
+            MISSILE.draw();
+
+            PLAYER.drawPreview();
+            ctx.restore();
+        }
+
+        function gameLoop(ts) {
+            const rawDt = Math.min(0.05, (ts - lastTime) / 1000 || 0.016);
+            lastTime = ts;
+            update(rawDt * state.speedMult);
+            draw();
+            requestAnimationFrame(gameLoop);
+        }
+
+        // 초기화 및 실행
+        MAP.init();
+        MAP.resize();
+        INPUT.init();
+        UI.update();
+        requestAnimationFrame(gameLoop);
+    })();
+    </script>
+</body>
+</html>

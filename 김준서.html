@@ -1,0 +1,1440 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>도심의 작은 교주님 (Tiny Cult Leader)</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&display=swap');
+    * { box-sizing: border-box; user-select: none; -webkit-tap-highlight-color: transparent; }
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
+      background: #060b19; color: #f8fafc; font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+    }
+    #game-canvas {
+      display: block; width: 100%; height: 100%; cursor: crosshair;
+    }
+    #fade-overlay {
+      position: fixed; inset: 0; background: #020617; opacity: 0;
+      pointer-events: none; transition: opacity 0.45s ease; z-index: 90;
+    }
+    #fade-overlay.active { opacity: 1; pointer-events: auto; }
+
+    /* 네 모서리 메뉴 */
+    .corner-btn {
+      position: fixed; z-index: 30;
+      backdrop-filter: blur(12px);
+      background: rgba(15, 23, 42, 0.76);
+      border: 1px solid rgba(148, 163, 184, 0.35);
+      border-radius: 16px;
+      box-shadow: 0 12px 30px rgba(2, 6, 23, 0.55);
+      transition: transform 0.16s ease, border-color 0.16s ease, background 0.16s ease;
+    }
+    .corner-btn:hover { transform: translateY(-2px); border-color: rgba(125, 211, 252, 0.8); background: rgba(30, 41, 59, 0.88); }
+    .corner-btn:active { transform: scale(0.97); }
+
+    /* 뽑기 컷신 애니메이션 */
+    @keyframes bookOpen {
+      0% { transform: scale(0.65) rotateY(-55deg); opacity: 0; }
+      60% { transform: scale(1.06) rotateY(8deg); opacity: 1; }
+      100% { transform: scale(1) rotateY(0deg); opacity: 1; }
+    }
+    @keyframes burstFlash {
+      0% { opacity: 0; transform: scale(0.4); }
+      35% { opacity: 0.95; transform: scale(1.25); }
+      100% { opacity: 0; transform: scale(1.85); }
+    }
+    @keyframes revealCard {
+      0% { opacity: 0; transform: translateY(24px) scale(0.86); }
+      100% { opacity: 1; transform: translateY(0) scale(1); }
+    }
+    .anim-book { animation: bookOpen 0.55s cubic-bezier(0.22, 1, 0.36, 1) forwards; }
+    .anim-burst { animation: burstFlash 0.75s ease-out forwards; }
+    .anim-reveal { animation: revealCard 0.45s cubic-bezier(0.18, 0.9, 0.32, 1) forwards; }
+    .rainbow-glow {
+      background: conic-gradient(from 0deg, #f43f5e, #f59e0b, #10b981, #3b82f6, #a855f7, #f43f5e);
+      filter: blur(18px);
+    }
+    .scroll-thin::-webkit-scrollbar { width: 6px; height: 6px; }
+    .scroll-thin::-webkit-scrollbar-thumb { background: rgba(148, 163, 184, 0.4); border-radius: 999px; }
+  </style>
+</head>
+<body>
+  <!-- 메인 2D 캔버스 -->
+  <canvas id="game-canvas"></canvas>
+
+  <!-- 페이드 전환 오버레이 -->
+  <div id="fade-overlay"></div>
+
+  <!-- 상단 자원 바 -->
+  <header id="resource-bar" class="fixed top-3 left-1/2 -translate-x-1/2 z-30 flex flex-wrap items-center justify-center gap-2 px-3 py-2 rounded-2xl bg-slate-950/75 border border-slate-700/60 backdrop-blur-md max-w-[92vw]">
+    <button onclick="UI.openModal('facility')" class="flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-slate-900/80 hover:bg-slate-800 border border-amber-500/30 text-xs sm:text-sm font-semibold">
+      <span class="text-amber-400">💰</span><span id="res-gold">0</span>
+    </button>
+    <button onclick="UI.openModal('research')" class="flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-slate-900/80 hover:bg-slate-800 border border-sky-400/30 text-xs sm:text-sm font-semibold">
+      <span class="text-sky-300">✨</span><span id="res-faith">0</span>
+    </button>
+    <button onclick="UI.openModal('squad')" class="flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-slate-900/80 hover:bg-slate-800 border border-emerald-400/30 text-xs sm:text-sm font-semibold">
+      <span class="text-emerald-300">🍞</span><span id="res-food">0</span>
+    </button>
+    <button onclick="UI.openModal('facility')" class="flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-slate-900/80 hover:bg-slate-800 border border-fuchsia-400/30 text-xs sm:text-sm font-semibold">
+      <span class="text-fuchsia-300">💎</span><span id="res-relic">0</span>
+    </button>
+  </header>
+
+  <!-- 네 모서리 필수 메뉴 -->
+  <button id="btn-profile" onclick="UI.openModal('profile')" class="corner-btn top-3 left-3 px-3.5 py-2.5 text-left flex items-center gap-2.5">
+    <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-sky-400 to-indigo-600 flex items-center justify-center font-extrabold text-sm shadow">교</div>
+    <div class="hidden sm:block">
+      <div class="text-xs font-bold text-sky-200" id="hud-leader-name">작은 교주님</div>
+      <div class="text-[11px] text-slate-300">Lv.<span id="hud-leader-lv">1</span> · 점령 <span id="hud-conquered">0</span>/5</div>
+    </div>
+  </button>
+
+  <button id="btn-settings" onclick="UI.openModal('settings')" class="corner-btn top-3 right-3 px-3.5 py-2.5 flex items-center gap-2 text-xs sm:text-sm font-bold text-slate-100">
+    <span>⚙️</span><span class="hidden sm:inline">설정</span>
+  </button>
+
+  <button id="btn-disciples" onclick="UI.openModal('disciples')" class="corner-btn bottom-3 left-3 px-4 py-3 flex items-center gap-2.5 text-xs sm:text-sm font-extrabold text-sky-100">
+    <span>📖</span><span>신도</span>
+    <span id="hud-disciple-count" class="px-1.5 py-0.5 rounded-full bg-sky-500/30 text-sky-200 text-xs">0</span>
+  </button>
+
+  <button id="btn-conquest" onclick="UI.openModal('map')" class="corner-btn bottom-3 right-3 px-4 py-3 flex items-center gap-2.5 text-xs sm:text-sm font-extrabold text-amber-100">
+    <span>🗺️</span><span>점령</span>
+  </button>
+
+  <!-- 전투 HUD (전투 중에만 표시) -->
+  <div id="combat-hud" class="hidden fixed bottom-20 left-1/2 -translate-x-1/2 z-30 flex flex-wrap items-center justify-center gap-2 px-3 py-2 rounded-2xl bg-slate-950/85 border border-sky-400/40 backdrop-blur-md">
+    <div class="text-xs font-bold text-sky-200 px-2" id="combat-zone-label">구역 전투</div>
+    <button onclick="COMBAT.issueOrderAll('advance')" class="px-3 py-1.5 rounded-xl bg-sky-600 hover:bg-sky-500 text-xs font-bold">⚔️ 전군 돌격</button>
+    <button onclick="COMBAT.issueOrderAll('regroup')" class="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-xs font-bold">🛡️ 본진 집결</button>
+    <button onclick="COMBAT.toggleAuto()" id="btn-auto-combat" class="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-xs font-bold">🤖 자동: ON</button>
+    <button onclick="COMBAT.retreat()" class="px-3 py-1.5 rounded-xl bg-rose-700 hover:bg-rose-600 text-xs font-bold">🏳️ 퇴각</button>
+  </div>
+
+  <!-- 토스트 알림 -->
+  <div id="toast" class="fixed top-20 left-1/2 -translate-x-1/2 z-[110] hidden px-4 py-2 rounded-2xl bg-slate-900/95 border border-sky-400/60 text-xs sm:text-sm font-semibold text-sky-100 shadow-xl"></div>
+
+  <!-- 공용 모달 컨테이너 -->
+  <div id="modal-backdrop" class="hidden fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-6">
+    <div id="modal-panel" class="w-full max-w-4xl max-h-[88vh] rounded-3xl bg-slate-900/95 border border-slate-700/80 shadow-2xl flex flex-col overflow-hidden">
+      <div class="flex items-center justify-between px-5 py-3.5 border-b border-slate-800 bg-slate-950/60">
+        <div class="flex items-center gap-2 overflow-x-auto scroll-thin" id="modal-tabs"></div>
+        <button onclick="UI.closeModal()" class="ml-3 px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-bold text-slate-200 shrink-0">✕ 닫기</button>
+      </div>
+      <div id="modal-body" class="p-4 sm:p-5 overflow-y-auto scroll-thin flex-1"></div>
+    </div>
+  </div>
+
+  <!-- 뽑기 컷신 오버레이 (1단계 책 -> 2단계 등급별 빛 -> 3단계 캐릭터 공개) -->
+  <div id="cutscene-overlay" class="hidden fixed inset-0 z-[100] bg-slate-950/95 backdrop-blur-md flex flex-col items-center justify-center p-4">
+    <div class="w-full max-w-xl relative flex flex-col items-center">
+      <div class="w-full flex items-center justify-between text-xs text-slate-300 mb-3">
+        <span id="cutscene-progress" class="font-bold text-sky-300">1 / 1</span>
+        <div class="flex gap-2">
+          <button onclick="RECRUIT.skipCutscene()" class="px-3 py-1 rounded-xl bg-slate-800 hover:bg-slate-700 font-semibold">건너뛰기</button>
+          <button id="btn-cutscene-next" onclick="RECRUIT.nextCutscene()" class="px-3.5 py-1 rounded-xl bg-sky-600 hover:bg-sky-500 font-bold text-white">다음 ▶</button>
+        </div>
+      </div>
+
+      <div class="w-full min-h-[380px] rounded-3xl border border-slate-700/80 bg-slate-900/90 relative overflow-hidden flex flex-col items-center justify-center p-6">
+        <!-- 등급별 빛 폭발 레이어 -->
+        <div id="cutscene-burst" class="hidden absolute inset-0 pointer-events-none anim-burst"></div>
+
+        <!-- 1단계: 교단 성전(책) -->
+        <div id="cutscene-book" class="anim-book flex flex-col items-center text-center">
+          <div class="w-44 h-56 rounded-r-2xl rounded-l-md bg-gradient-to-br from-indigo-900 via-slate-900 to-sky-950 border-2 border-amber-300/70 shadow-2xl flex flex-col items-center justify-center p-4 relative">
+            <div class="w-24 h-24 rounded-full border-2 border-amber-300/60 flex items-center justify-center text-4xl mb-2">📖</div>
+            <div class="text-xs font-extrabold tracking-widest text-amber-200">CODEX CULTUS</div>
+            <div class="text-[11px] text-slate-300 mt-1">성전이 펼쳐지는 중...</div>
+          </div>
+        </div>
+
+        <!-- 3단계: 캐릭터 공개 카드 -->
+        <div id="cutscene-card" class="hidden w-full flex flex-col items-center text-center anim-reveal relative z-10">
+          <div class="flex items-center gap-2 mb-2">
+            <span id="cs-badge" class="px-2.5 py-0.5 rounded-full text-xs font-extrabold text-white">★1</span>
+            <span id="cs-role" class="px-2.5 py-0.5 rounded-full text-xs font-bold bg-slate-800 text-slate-200">근접 전투형</span>
+            <span id="cs-dup-tag" class="hidden px-2.5 py-0.5 rounded-full text-xs font-extrabold bg-fuchsia-600/80 text-white">초월석 전환</span>
+          </div>
+          <canvas id="cs-portrait" width="160" height="160" class="rounded-2xl border-2 border-white/25 bg-slate-950/70 shadow-xl mb-3"></canvas>
+          <div id="cs-name" class="text-2xl font-extrabold text-white">네르</div>
+          <div id="cs-skill" class="text-xs text-sky-300 font-semibold mt-1">고유 능력: 사제의 도끼 일격</div>
+          <div id="cs-stone-info" class="text-xs text-amber-200 mt-2"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // =========================================================
+    // 1. CONFIG (14종 확정 라인업 · 등급 · 시설 · 연구 · 구역)
+    // =========================================================
+    const CONFIG = {
+      STORAGE_KEY: 'tiny_cult_leader_save_v1',
+      MAX_TRANSCEND: 5,
+      GRADES: {
+        1: { name: '1성', badge: '★1', prob: 55, mult: 1.0, color: '#64748b', burst: 'rgba(56, 189, 248, 0.85)' },
+        3: { name: '3성', badge: '★3', prob: 30, mult: 1.55, color: '#2563eb', burst: 'rgba(168, 85, 247, 0.9)' },
+        5: { name: '5성', badge: '★5', prob: 12, mult: 2.35, color: '#d97706', burst: 'rgba(250, 204, 21, 0.95)' },
+        6: { name: '레이트', badge: '✦LATE', prob: 3, mult: 3.1, color: '#db2777', burst: 'rainbow' },
+      },
+      CHARACTERS: [
+        { id: 'neru', name: '레이', grade: 1, role: '근접 전투형', skill: '사제의 도끼 일격', hp: 145, atk: 24, def: 12, range: 64, hair: '#facc15', accent: '#64748b', motif: 'tiara_veil', weapon: 'axe' },
+        { id: 'erpin', name: '엘리스', grade: 1, role: '원거리 전투형', skill: '여왕의 마력탄', hp: 105, atk: 30, def: 8, range: 170, hair: '#fde047', accent: '#dc2626', motif: 'crown_red', weapon: 'staff' },
+        { id: 'ui', name: '알루네', grade: 1, role: '지원형', skill: '개굴개굴 자장가', hp: 120, atk: 18, def: 10, range: 145, hair: '#5eead4', accent: '#4ade80', motif: 'frog_hat', weapon: 'staff' },
+        { id: 'kaidi', name: '케이디', grade: 1, role: '특수 능력형', skill: '어둠의 비수', hp: 115, atk: 28, def: 9, range: 115, hair: '#6b21a8', accent: '#9333ea', motif: 'bat_wings', weapon: 'dagger' },
+
+        { id: 'neru_angry', name: '레이:빡침', grade: 3, role: '근접 전투형', skill: '진노의 쌍날 도끼', hp: 165, atk: 34, def: 15, range: 72, hair: '#fef08a', accent: '#7c3aed', motif: 'tiara_veil', weapon: 'twin_axe' },
+        { id: 'meluna', name: '멜루나', grade: 3, role: '지원형', skill: '멜론 새싹의 가호', hp: 130, atk: 24, def: 12, range: 155, hair: '#86efac', accent: '#16a34a', motif: 'melon_pin', weapon: 'staff' },
+        { id: 'eshur', name: '에어리', grade: 3, role: '원거리 전투형', skill: '마법 빵집의 불꽃', hp: 118, atk: 36, def: 10, range: 180, hair: '#fb7185', accent: '#1e3a8a', motif: 'beret', weapon: 'staff' },
+
+        { id: 'erpin_royal', name: '엘리스:왕도', grade: 5, role: '원거리 전투형', skill: '왕도의 별빛 세례', hp: 135, atk: 42, def: 13, range: 190, hair: '#fde68a', accent: '#f472b6', motif: 'sakura_wings', weapon: 'staff' },
+        { id: 'butter', name: '티나', grade: 5, role: '원거리 전투형', skill: '티나의 딱총 새총', hp: 128, atk: 39, def: 12, range: 185, hair: '#d97706', accent: '#facc15', motif: 'puppy_tail', weapon: 'slingshot' },
+        { id: 'joan', name: '죠안', grade: 5, role: '특수 능력형', skill: '세계수의 사슬 심판', hp: 152, atk: 38, def: 16, range: 140, hair: '#34d399', accent: '#0f766e', motif: 'dark_halo', weapon: 'chain' },
+
+        { id: 'ui_memory', name: '알루네:기억', grade: 6, role: '지원형', skill: '기억의 네잎클로버', hp: 155, atk: 33, def: 16, range: 170, hair: '#67e8f9', accent: '#a78bfa', motif: 'clover_hat', weapon: 'staff' },
+        { id: 'dia', name: '다이아', grade: 6, role: '특수 능력형', skill: '다이아몬드 스타버스트', hp: 148, atk: 48, def: 14, range: 185, hair: '#e2e8f0', accent: '#38bdf8', motif: 'crystal_horn', weapon: 'staff' },
+        { id: 'arona', name: '아로나', grade: 6, role: '지원형', skill: '싯딤의 상자 응원', hp: 160, atk: 35, def: 17, range: 175, hair: '#7dd3fc', accent: '#2563eb', motif: 'bunny_halo', weapon: 'staff' },
+        { id: 'bibi', name: '비비', grade: 6, role: '원거리 전투형', skill: '피어나는 새싹 폭격', hp: 142, atk: 54, def: 13, range: 205, hair: '#99f6e4', accent: '#10b981', motif: 'flower_sprout', weapon: 'staff' },
+      ],
+      FACILITIES: [
+        { id: 'recruit_hall', name: '신도 모집소', icon: '🏛️', desc: '모집 비용 할인 및 성전 효율 강화', baseCost: 180 },
+        { id: 'resource_plant', name: '자원 생산 시설', icon: '🏭', desc: '골드·식량·유물 자동 생산량 증가', baseCost: 160 },
+        { id: 'training_yard', name: '훈련소', icon: '⚔️', desc: '전체 신도 공격력 배율 상승', baseCost: 200 },
+        { id: 'research_lab', name: '연구소', icon: '🔬', desc: '신앙심 생산 및 교리 연구 지원', baseCost: 220 },
+        { id: 'defense_spire', name: '방어 시설', icon: '🗼', desc: '전체 신도 체력·방어력 강화', baseCost: 210 },
+      ],
+      RESEARCH: [
+        { id: 'r_atk', name: '성전 축복: 공격', desc: '전투 신도 공격력 +12%/Lv', costFaith: 90, maxLv: 5 },
+        { id: 'r_hp', name: '대성당 가호: 체력', desc: '전투 신도 최대 체력 +15%/Lv', costFaith: 95, maxLv: 5 },
+        { id: 'r_stone', name: '초월석 공명', desc: '초월 단계당 능력치 보너스 +5%/Lv', costFaith: 140, maxLv: 3 },
+      ],
+      ZONES: [
+        { id: 'z1', name: '구시가지 성당 앞', boss: '타락한 수습사제', diff: 1, power: 190, isBoss: false, reward: { gold: 240, faith: 70, relic: 12 } },
+        { id: 'z2', name: '네온 상업지구', boss: '광신도 집행관', diff: 2, power: 340, isBoss: false, reward: { gold: 380, faith: 110, relic: 18 } },
+        { id: 'z3', name: '지하철 환승 터미널', boss: '그림자 심문관', diff: 3, power: 540, isBoss: false, reward: { gold: 560, faith: 160, relic: 26 } },
+        { id: 'z4', name: '고층 첨탑 전망대', boss: '대주교 대리인', diff: 4, power: 820, isBoss: false, reward: { gold: 820, faith: 240, relic: 38 } },
+        { id: 'z5', name: '적대 교단 본거지', boss: '최종 교주 에클레시아', diff: 5, power: 1250, isBoss: true, reward: { gold: 1500, faith: 500, relic: 80 } },
+      ],
+    };
+
+    // =========================================================
+    // 2. GAME STATE & SAVE (localStorage 자동 저장/복구)
+    // =========================================================
+    function createDefaultState() {
+      return {
+        mode: 'lobby',
+        time: 0,
+        customBgUrl: '',
+        leader: { name: '작은 교주님', level: 1, exp: 0, wins: 0 },
+        resources: { gold: 900, faith: 260, food: 450, relic: 35 },
+        facilities: {
+          recruit_hall: 1,
+          resource_plant: 1,
+          training_yard: 1,
+          research_lab: 1,
+          defense_spire: 1,
+        },
+        research: { r_atk: 0, r_hp: 0, r_stone: 0 },
+        disciples: [],
+        squadUids: [],
+        transcendStones: {},
+        conqueredZones: [],
+        lastPulls: [],
+        combat: null,
+        ui: { modal: null, tab: null, victory: null },
+        cutscene: { active: false, pulls: [], index: 0, timers: [] },
+      };
+    }
+
+    let STATE = createDefaultState();
+
+    const SAVE = {
+      save() {
+        try {
+          const payload = {
+            customBgUrl: STATE.customBgUrl,
+            leader: STATE.leader,
+            resources: STATE.resources,
+            facilities: STATE.facilities,
+            research: STATE.research,
+            disciples: STATE.disciples,
+            squadUids: STATE.squadUids,
+            transcendStones: STATE.transcendStones,
+            conqueredZones: STATE.conqueredZones,
+          };
+          localStorage.setItem(CONFIG.STORAGE_KEY, JSON.stringify(payload));
+        } catch (err) {
+          console.warn('저장 실패:', err);
+        }
+      },
+      load() {
+        try {
+          const raw = localStorage.getItem(CONFIG.STORAGE_KEY);
+          if (!raw) return false;
+          const data = JSON.parse(raw);
+          const fresh = createDefaultState();
+          STATE = {
+            ...fresh,
+            customBgUrl: data.customBgUrl || '',
+            leader: { ...fresh.leader, ...(data.leader || {}) },
+            resources: { ...fresh.resources, ...(data.resources || {}) },
+            facilities: { ...fresh.facilities, ...(data.facilities || {}) },
+            research: { ...fresh.research, ...(data.research || {}) },
+            disciples: Array.isArray(data.disciples) ? data.disciples : [],
+            squadUids: Array.isArray(data.squadUids) ? data.squadUids : [],
+            transcendStones: data.transcendStones && typeof data.transcendStones === 'object' ? data.transcendStones : {},
+            conqueredZones: Array.isArray(data.conqueredZones) ? data.conqueredZones : [],
+          };
+          return STATE.disciples.length > 0;
+        } catch (err) {
+          console.warn('불러오기 실패:', err);
+          return false;
+        }
+      },
+      reset() {
+        try {
+          localStorage.removeItem(CONFIG.STORAGE_KEY);
+        } catch (_) {}
+        STATE = createDefaultState();
+        seedInitialRoster();
+        BG_STAGE.setCustomUrl('');
+        UI.toast('세이브 데이터를 초기화했습니다.');
+        UI.renderModalBody();
+      },
+    };
+
+    // =========================================================
+    // 6. SPRITE & PORTRAIT RENDERER (14종 고유 외형 · 서브컬쳐 고화질)
+    // =========================================================
+    const SPRITE = {
+      shadeColor(hex, amt) {
+        const clean = (hex || '#64748b').replace('#', '');
+        const num = parseInt(clean.length === 3 ? clean.split('').map((c) => c + c).join('') : clean, 16);
+        const r = Math.min(255, Math.max(0, ((num >> 16) & 255) + amt));
+        const g = Math.min(255, Math.max(0, ((num >> 8) & 255) + amt));
+        const b = Math.min(255, Math.max(0, (num & 255) + amt));
+        return `rgb(${r}, ${g}, ${b})`;
+      },
+      drawSubcultureEyes(ctx, ch, isEnemy, time) {
+        const blink = Math.sin(time * 2.3 + ch.name.length) > 0.985 ? 0.22 : 1;
+        const eyeBase = isEnemy ? '#fb7185' : (ch.grade === 6 ? '#e11d48' : (ch.grade === 5 ? '#7c3aed' : '#1e293b'));
+        const eyeLight = isEnemy ? '#ffe4e6' : '#f8fafc';
+        [-6.2, 6.2].forEach((ex, i) => {
+          ctx.save();
+          ctx.translate(ex, -15.5);
+          ctx.scale(1, blink);
+          // 홍채 그라데이션
+          const ir = ctx.createLinearGradient(0, -5, 0, 5);
+          ir.addColorStop(0, eyeBase);
+          ir.addColorStop(1, this.shadeColor(ch.accent, -45));
+          ctx.fillStyle = ir;
+          ctx.beginPath();
+          ctx.ellipse(0, 0, 3.6, 4.9, i === 0 ? -0.08 : 0.08, 0, Math.PI * 2);
+          ctx.fill();
+          // 하이라이트 캐치라이트
+          ctx.fillStyle = eyeLight;
+          ctx.beginPath();
+          ctx.arc(-1.1, -1.8, 1.5, 0, Math.PI * 2);
+          ctx.arc(1.2, 1.5, 0.75, 0, Math.PI * 2);
+          ctx.fill();
+          // 속눈썹 라인
+          ctx.strokeStyle = '#1e1b4b';
+          ctx.lineWidth = 1.45;
+          ctx.beginPath();
+          ctx.moveTo(-4.1, -3.5);
+          ctx.quadraticCurveTo(0, -6.2, 4.1, -3.5);
+          ctx.stroke();
+          ctx.restore();
+        });
+        // 볼터치 그라데이션
+        [-10.5, 10.5].forEach((bx) => {
+          const blush = ctx.createRadialGradient(bx, -10.5, 0.5, bx, -10.5, 5.2);
+          blush.addColorStop(0, 'rgba(251, 113, 133, 0.55)');
+          blush.addColorStop(1, 'rgba(251, 113, 133, 0)');
+          ctx.fillStyle = blush;
+          ctx.beginPath();
+          ctx.arc(bx, -10.5, 5.2, 0, Math.PI * 2);
+          ctx.fill();
+        });
+      },
+      drawCharacter(ctx, ch, x, y, scale = 1, time = 0, isEnemy = false, transcend = 0) {
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.scale(scale, scale);
+
+        const bob = Math.sin(time * 3.8 + x * 0.02) * 2.6;
+        ctx.translate(0, bob);
+
+        // 초월/등급 림라이트 오라
+        if (transcend > 0 || ch.grade >= 5) {
+          const auraR = 40 + transcend * 3;
+          const aura = ctx.createRadialGradient(0, -12, 8, 0, -12, auraR);
+          if (ch.grade === 6) {
+            aura.addColorStop(0, 'rgba(244,114,182,0.28)');
+            aura.addColorStop(0.55, 'rgba(56,189,248,0.16)');
+          } else {
+            aura.addColorStop(0, `rgba(250,204,21,${0.16 + transcend * 0.06})`);
+            aura.addColorStop(0.6, 'rgba(129,140,248,0.12)');
+          }
+          aura.addColorStop(1, 'rgba(15,23,42,0)');
+          ctx.fillStyle = aura;
+          ctx.beginPath();
+          ctx.arc(0, -12, auraR, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // 접지 그림자
+        const shGrad = ctx.createRadialGradient(0, 22, 2, 0, 22, 22);
+        shGrad.addColorStop(0, 'rgba(2,6,23,0.62)');
+        shGrad.addColorStop(1, 'rgba(2,6,23,0)');
+        ctx.fillStyle = shGrad;
+        ctx.beginPath();
+        ctx.ellipse(0, 22, 22, 7.5, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // 뒷머리 / 날개 / 베일 레이어
+        const hairDark = this.shadeColor(ch.hair, -38);
+        const hairHi = this.shadeColor(ch.hair, 36);
+        ctx.fillStyle = hairDark;
+        ctx.beginPath();
+        ctx.moveTo(-17, -16);
+        ctx.quadraticCurveTo(-22, 6, -15, 19);
+        ctx.lineTo(15, 19);
+        ctx.quadraticCurveTo(22, 6, 17, -16);
+        ctx.closePath();
+        ctx.fill();
+
+        if (ch.motif === 'bat_wings') {
+          ctx.fillStyle = '#3b0764';
+          ctx.beginPath(); ctx.moveTo(-11, -5); ctx.quadraticCurveTo(-34, -26, -37, -4); ctx.lineTo(-24, 10); ctx.closePath(); ctx.fill();
+          ctx.beginPath(); ctx.moveTo(11, -5); ctx.quadraticCurveTo(34, -26, 37, -4); ctx.lineTo(24, 10); ctx.closePath(); ctx.fill();
+        } else if (ch.motif === 'sakura_wings' || ch.motif === 'tiara_veil') {
+          const wGrad = ctx.createLinearGradient(-34, -22, 34, 8);
+          wGrad.addColorStop(0, ch.motif === 'sakura_wings' ? 'rgba(244,114,182,0.85)' : 'rgba(186,230,253,0.85)');
+          wGrad.addColorStop(1, 'rgba(255,255,255,0.35)');
+          ctx.fillStyle = wGrad;
+          ctx.beginPath(); ctx.ellipse(-24, -6, 16, 8, -0.45, 0, Math.PI * 2); ctx.fill();
+          ctx.beginPath(); ctx.ellipse(24, -6, 16, 8, 0.45, 0, Math.PI * 2); ctx.fill();
+        } else if (ch.motif === 'puppy_tail') {
+          ctx.strokeStyle = hairDark; ctx.lineWidth = 4.5; ctx.lineCap = 'round';
+          ctx.beginPath(); ctx.arc(-19, 11, 7.5, 0.2, Math.PI * 1.45); ctx.stroke();
+        }
+
+        // 의상 (그라데이션 + 카라/리본 디테일)
+        const bodyBase = isEnemy ? '#7f1d1d' : ch.accent;
+        const bodyGrad = ctx.createLinearGradient(-15, -4, 15, 22);
+        bodyGrad.addColorStop(0, this.shadeColor(bodyBase, 24));
+        bodyGrad.addColorStop(1, this.shadeColor(bodyBase, -36));
+        ctx.fillStyle = bodyGrad;
+        ctx.beginPath();
+        ctx.roundRect(-14, -2, 28, 23, 10);
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(255,255,255,0.28)';
+        ctx.lineWidth = 1.1;
+        ctx.stroke();
+
+        // 칼라/넥 리본
+        ctx.fillStyle = '#f8fafc';
+        ctx.beginPath();
+        ctx.moveTo(-6, -1); ctx.lineTo(0, 7); ctx.lineTo(6, -1); ctx.closePath();
+        ctx.fill();
+
+        // 얼굴 (소프트 쉐이딩)
+        const skinGrad = ctx.createRadialGradient(-3, -20, 3, 0, -15, 19);
+        skinGrad.addColorStop(0, '#fff1e6');
+        skinGrad.addColorStop(0.75, '#fbd5c2');
+        skinGrad.addColorStop(1, '#e8b4a2');
+        ctx.fillStyle = skinGrad;
+        ctx.beginPath();
+        ctx.arc(0, -15.5, 15.8, 0, Math.PI * 2);
+        ctx.fill();
+
+        // 서브컬쳐 눈 & 볼터치
+        this.drawSubcultureEyes(ctx, ch, isEnemy, time);
+
+        // 앞머리 (레이어드 + 엔젤링 하이라이트)
+        const hairGrad = ctx.createLinearGradient(0, -36, 0, -6);
+        hairGrad.addColorStop(0, hairHi);
+        hairGrad.addColorStop(0.55, ch.hair);
+        hairGrad.addColorStop(1, hairDark);
+        ctx.fillStyle = hairGrad;
+        ctx.beginPath();
+        ctx.arc(0, -20, 17.5, Math.PI * 0.9, Math.PI * 2.1);
+        ctx.quadraticCurveTo(13, -12, 8, -19);
+        ctx.quadraticCurveTo(0, -10, -8, -19);
+        ctx.quadraticCurveTo(-13, -12, -17.5, -20);
+        ctx.closePath();
+        ctx.fill();
+
+        // 엔젤링 광택선
+        ctx.strokeStyle = 'rgba(255,255,255,0.48)';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(0, -24, 10.5, Math.PI * 1.15, Math.PI * 1.85);
+        ctx.stroke();
+
+        // 머리 장식 / 모티프 디테일
+        if (ch.motif === 'crown_red' || ch.motif === 'sakura_wings') {
+          ctx.fillStyle = '#facc15';
+          ctx.beginPath(); ctx.moveTo(-11, -31); ctx.lineTo(-7, -43); ctx.lineTo(0, -35); ctx.lineTo(7, -43); ctx.lineTo(11, -31); ctx.closePath(); ctx.fill();
+          ctx.fillStyle = ch.motif === 'sakura_wings' ? '#f472b6' : '#ef4444';
+          ctx.beginPath(); ctx.arc(0, -34, 2.8, 0, Math.PI * 2); ctx.fill();
+        } else if (ch.motif === 'frog_hat' || ch.motif === 'clover_hat') {
+          ctx.fillStyle = '#4ade80';
+          ctx.beginPath(); ctx.arc(-12.5, -31, 6.2, 0, Math.PI * 2); ctx.arc(12.5, -31, 6.2, 0, Math.PI * 2); ctx.fill();
+          ctx.fillStyle = '#0f172a';
+          ctx.beginPath(); ctx.arc(-12.5, -31, 1.8, 0, Math.PI * 2); ctx.arc(12.5, -31, 1.8, 0, Math.PI * 2); ctx.fill();
+        } else if (ch.motif === 'beret') {
+          ctx.fillStyle = '#1e293b';
+          ctx.beginPath(); ctx.ellipse(2, -32.5, 18, 7.5, -0.15, 0, Math.PI * 2); ctx.fill();
+        } else if (ch.motif === 'crystal_horn') {
+          const cGrad = ctx.createLinearGradient(0, -47, 0, -31);
+          cGrad.addColorStop(0, '#e0f2fe'); cGrad.addColorStop(1, '#38bdf8');
+          ctx.fillStyle = cGrad;
+          ctx.beginPath(); ctx.moveTo(0, -47); ctx.lineTo(6.5, -31); ctx.lineTo(-6.5, -31); ctx.closePath(); ctx.fill();
+        } else if (ch.motif === 'bunny_halo') {
+          ctx.strokeStyle = '#38bdf8'; ctx.lineWidth = 2.6;
+          ctx.beginPath(); ctx.ellipse(0, -45, 14, 4.2, 0, 0, Math.PI * 2); ctx.stroke();
+        } else if (ch.motif === 'flower_sprout') {
+          ctx.strokeStyle = '#86efac'; ctx.lineWidth = 2.6;
+          ctx.beginPath(); ctx.moveTo(0, -33); ctx.quadraticCurveTo(4, -41, 0, -45); ctx.stroke();
+          ctx.fillStyle = '#fde047'; ctx.beginPath(); ctx.arc(0, -46, 5.2, 0, Math.PI * 2); ctx.fill();
+        } else if (ch.motif === 'melon_pin') {
+          ctx.fillStyle = '#22c55e'; ctx.beginPath(); ctx.arc(11.5, -28.5, 4.8, 0, Math.PI * 2); ctx.fill();
+        } else if (ch.motif === 'dark_halo') {
+          ctx.strokeStyle = '#fb7185'; ctx.lineWidth = 2.4;
+          ctx.beginPath(); ctx.arc(0, -41, 9.5, 0, Math.PI * 2); ctx.stroke();
+        }
+
+        // 무기 및 마력 이펙트
+        ctx.strokeStyle = '#f8fafc';
+        ctx.lineWidth = 2.6;
+        if (ch.weapon === 'axe' || ch.weapon === 'twin_axe') {
+          ctx.beginPath(); ctx.moveTo(15, 13); ctx.lineTo(25, -19); ctx.stroke();
+          ctx.fillStyle = '#facc15'; ctx.beginPath(); ctx.arc(25, -19, 7.5, 0, Math.PI * 2); ctx.fill();
+        } else if (ch.weapon === 'chain') {
+          ctx.strokeStyle = '#eab308'; ctx.setLineDash([4, 3]);
+          ctx.beginPath(); ctx.moveTo(14, 4); ctx.lineTo(34, -9); ctx.stroke();
+          ctx.setLineDash([]);
+        } else {
+          ctx.beginPath(); ctx.moveTo(15, 11); ctx.lineTo(27, -15); ctx.stroke();
+          const orb = ctx.createRadialGradient(27, -15, 1, 27, -15, 8);
+          orb.addColorStop(0, '#ffffff'); orb.addColorStop(0.5, '#38bdf8'); orb.addColorStop(1, 'rgba(56,189,248,0)');
+          ctx.fillStyle = orb; ctx.beginPath(); ctx.arc(27, -15, 8, 0, Math.PI * 2); ctx.fill();
+        }
+
+        ctx.restore();
+      },
+      drawPortrait(canvas, ch, time = 0) {
+        const ctx = canvas.getContext('2d');
+        const w = canvas.width, h = canvas.height;
+        ctx.clearRect(0, 0, w, h);
+        const gColor = CONFIG.GRADES[ch.grade]?.color || '#64748b';
+        const grad = ctx.createRadialGradient(w * 0.5, h * 0.35, 6, w * 0.5, h * 0.55, w * 0.75);
+        grad.addColorStop(0, gColor + '66');
+        grad.addColorStop(0.55, '#1e293b');
+        grad.addColorStop(1, '#060b19');
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, w, h);
+
+        // 초상화 배경 빛 고리
+        ctx.strokeStyle = gColor + '88';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(w * 0.5, h * 0.5, Math.min(w, h) * 0.38, 0, Math.PI * 2);
+        ctx.stroke();
+
+        this.drawCharacter(ctx, ch, w * 0.5, h * 0.66, Math.min(w, h) / 72, time, false, 1);
+      },
+    };
+
+    const RESOURCE = {
+      tick(dt) {
+        const prodLv = STATE.facilities.resource_plant || 1;
+        const labLv = STATE.facilities.research_lab || 1;
+        STATE.resources.gold += dt * (10 + prodLv * 6);
+        STATE.resources.food += dt * (6 + prodLv * 4);
+        STATE.resources.faith += dt * (3 + labLv * 2.2);
+        STATE.resources.relic += dt * (0.35 + prodLv * 0.2);
+      },
+      canAfford(cost) {
+        return Object.entries(cost).every(([k, v]) => (STATE.resources[k] || 0) >= v);
+      },
+      spend(cost) {
+        if (!this.canAfford(cost)) return false;
+        Object.entries(cost).forEach(([k, v]) => { STATE.resources[k] -= v; });
+        SAVE.save();
+        return true;
+      },
+      grant(reward) {
+        Object.entries(reward || {}).forEach(([k, v]) => { STATE.resources[k] = (STATE.resources[k] || 0) + v; });
+        SAVE.save();
+      },
+    };
+
+    const PLAYER = {
+      addExp(amount) {
+        STATE.leader.exp += amount;
+        const need = STATE.leader.level * 100;
+        while (STATE.leader.exp >= need) {
+          STATE.leader.exp -= need;
+          STATE.leader.level += 1;
+        }
+      },
+    };
+
+    // =========================================================
+    // 4. DISCIPLE & SQUAD & TRANSCENDENCE
+    // =========================================================
+    const DISCIPLE = {
+      getChar(charId) {
+        return CONFIG.CHARACTERS.find((c) => c.id === charId) || CONFIG.CHARACTERS[0];
+      },
+      getStats(d) {
+        const ch = this.getChar(d.charId);
+        const gMult = CONFIG.GRADES[ch.grade]?.mult || 1;
+        const lvMult = 1 + (d.level - 1) * 0.08;
+        const trBonus = 0.22 + (STATE.research.r_stone || 0) * 0.05;
+        const trMult = 1 + (d.transcend || 0) * trBonus;
+        const facAtk = 1 + ((STATE.facilities.training_yard || 1) - 1) * 0.06 + (STATE.research.r_atk || 0) * 0.12;
+        const facHp = 1 + ((STATE.facilities.defense_spire || 1) - 1) * 0.07 + (STATE.research.r_hp || 0) * 0.15;
+        const facDef = 1 + ((STATE.facilities.defense_spire || 1) - 1) * 0.06;
+        return {
+          hp: Math.round(ch.hp * gMult * lvMult * trMult * facHp),
+          atk: Math.round(ch.atk * gMult * lvMult * trMult * facAtk),
+          def: Math.round(ch.def * gMult * lvMult * trMult * facDef),
+          range: ch.range,
+        };
+      },
+      getTranscendCost(d) {
+        return 1 + (d.transcend || 0);
+      },
+      canTranscend(d) {
+        if ((d.transcend || 0) >= CONFIG.MAX_TRANSCEND) return false;
+        const stones = STATE.transcendStones[d.charId] || 0;
+        return stones >= this.getTranscendCost(d);
+      },
+      transcend(uid) {
+        const d = STATE.disciples.find((x) => x.uid === uid);
+        if (!d || !this.canTranscend(d)) return false;
+        const cost = this.getTranscendCost(d);
+        STATE.transcendStones[d.charId] -= cost;
+        d.transcend = (d.transcend || 0) + 1;
+        d.level += 2;
+        const ch = this.getChar(d.charId);
+        UI.toast(`✦ ${ch.name} 초월 ${d.transcend}단계 달성!`);
+        SAVE.save();
+        UI.renderModalBody();
+        return true;
+      },
+      levelUp(uid) {
+        const d = STATE.disciples.find((x) => x.uid === uid);
+        if (!d) return false;
+        const cost = { gold: 80 + d.level * 35, food: 35 + d.level * 15 };
+        if (!RESOURCE.spend(cost)) { UI.toast('자원이 부족합니다.'); return false; }
+        d.level += 1;
+        PLAYER.addExp(18);
+        UI.renderModalBody();
+        return true;
+      },
+    };
+
+    const SQUAD = {
+      toggle(uid) {
+        const idx = STATE.squadUids.indexOf(uid);
+        if (idx >= 0) {
+          if (STATE.squadUids.length <= 1) { UI.toast('최소 1명의 신도는 편성되어야 합니다.'); return; }
+          STATE.squadUids.splice(idx, 1);
+        } else {
+          if (STATE.squadUids.length >= 5) { UI.toast('부대는 최대 5명까지 편성 가능합니다.'); return; }
+          STATE.squadUids.push(uid);
+        }
+        SAVE.save();
+        UI.renderModalBody();
+      },
+      getActiveDisciples() {
+        const list = STATE.disciples.filter((d) => STATE.squadUids.includes(d.uid));
+        return list.length ? list : STATE.disciples.slice(0, 1);
+      },
+    };
+
+    // =========================================================
+    // 5. RECRUIT & CUTSCENE (책 -> 빛 -> 캐릭터 -> 중복 초월석)
+    // =========================================================
+    const RECRUIT = {
+      rollOne(guarantee3Plus = false) {
+        const pool = guarantee3Plus ? [3, 5, 6] : [1, 3, 5, 6];
+        const totalW = pool.reduce((s, g) => s + CONFIG.GRADES[g].prob, 0);
+        let r = Math.random() * totalW;
+        let grade = pool[0];
+        for (const g of pool) {
+          r -= CONFIG.GRADES[g].prob;
+          if (r <= 0) { grade = g; break; }
+        }
+        const candidates = CONFIG.CHARACTERS.filter((c) => c.grade === grade);
+        const ch = candidates[Math.floor(Math.random() * candidates.length)];
+
+        const existing = STATE.disciples.find((d) => d.charId === ch.id);
+        let isDuplicate = false;
+        let stonesGained = 0;
+
+        if (existing) {
+          isDuplicate = true;
+          stonesGained = ch.grade === 6 ? 2 : 1;
+          STATE.transcendStones[ch.id] = (STATE.transcendStones[ch.id] || 0) + stonesGained;
+        } else {
+          const uid = 'u_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7);
+          STATE.disciples.push({ uid, charId: ch.id, level: 1, exp: 0, transcend: 0 });
+          if (STATE.squadUids.length < 5) STATE.squadUids.push(uid);
+        }
+        return { char: ch, isDuplicate, stonesGained };
+      },
+      getCost(count) {
+        const hallLv = STATE.facilities.recruit_hall || 1;
+        const discount = Math.max(0.75, 1 - (hallLv - 1) * 0.04);
+        const base = count === 10 ? Math.round(120 * 10 * 0.9) : 120;
+        return { gold: Math.round(base * discount) };
+      },
+      pull(count) {
+        const cost = this.getCost(count);
+        if (!RESOURCE.spend(cost)) { UI.toast('골드가 부족합니다.'); return; }
+        const results = [];
+        for (let i = 0; i < count; i++) {
+          const guarantee = count === 10 && i === 9 && !results.some((x) => x.char.grade >= 3);
+          results.push(this.rollOne(guarantee));
+        }
+        STATE.lastPulls = results;
+        PLAYER.addExp(count * 12);
+        SAVE.save();
+        this.startCutscene(results);
+      },
+      clearTimers() {
+        STATE.cutscene.timers.forEach((t) => clearTimeout(t));
+        STATE.cutscene.timers = [];
+      },
+      startCutscene(pulls) {
+        this.clearTimers();
+        STATE.cutscene.active = true;
+        STATE.cutscene.pulls = pulls;
+        STATE.cutscene.index = 0;
+        document.getElementById('cutscene-overlay').classList.remove('hidden');
+        this.showCutsceneItem(0);
+      },
+      showCutsceneItem(idx) {
+        this.clearTimers();
+        const cs = STATE.cutscene;
+        const item = cs.pulls[idx];
+        if (!item) return;
+
+        document.getElementById('cutscene-progress').textContent = `${idx + 1} / ${cs.pulls.length}`;
+        document.getElementById('btn-cutscene-next').textContent = idx === cs.pulls.length - 1 ? '결과 요약 ▶' : '다음 ▶';
+
+        const bookEl = document.getElementById('cutscene-book');
+        const burstEl = document.getElementById('cutscene-burst');
+        const cardEl = document.getElementById('cutscene-card');
+
+        // 1단계: 책 펼침
+        bookEl.classList.remove('hidden');
+        bookEl.classList.remove('anim-book');
+        void bookEl.offsetWidth;
+        bookEl.classList.add('anim-book');
+
+        burstEl.classList.add('hidden');
+        cardEl.classList.add('hidden');
+
+        // 2단계: 등급별 빛 폭발
+        const t1 = setTimeout(() => {
+          const gCfg = CONFIG.GRADES[item.char.grade];
+          burstEl.classList.remove('hidden', 'anim-burst', 'rainbow-glow');
+          if (gCfg.burst === 'rainbow') {
+            burstEl.classList.add('rainbow-glow');
+            burstEl.style.background = '';
+          } else {
+            burstEl.style.background = gCfg.burst;
+          }
+          void burstEl.offsetWidth;
+          burstEl.classList.add('anim-burst');
+        }, 520);
+
+        // 3단계: 캐릭터 공개
+        const t2 = setTimeout(() => {
+          bookEl.classList.add('hidden');
+          const gCfg = CONFIG.GRADES[item.char.grade];
+          const badge = document.getElementById('cs-badge');
+          badge.textContent = gCfg.badge;
+          badge.style.backgroundColor = gCfg.color;
+          document.getElementById('cs-role').textContent = item.char.role;
+          document.getElementById('cs-name').textContent = item.char.name;
+          document.getElementById('cs-skill').textContent = `고유 능력: ${item.char.skill}`;
+
+          const dupTag = document.getElementById('cs-dup-tag');
+          const stoneInfo = document.getElementById('cs-stone-info');
+          if (item.isDuplicate) {
+            dupTag.classList.remove('hidden');
+            stoneInfo.textContent = `중복 획득! ${item.char.name} 초월석 +${item.stonesGained}개 (보유: ${STATE.transcendStones[item.char.id] || 0}개)`;
+          } else {
+            dupTag.classList.add('hidden');
+            stoneInfo.textContent = `신규 합류! (보유 초월석: ${STATE.transcendStones[item.char.id] || 0}개)`;
+          }
+
+          const pCanvas = document.getElementById('cs-portrait');
+          SPRITE.drawPortrait(pCanvas, item.char, STATE.time);
+
+          cardEl.classList.remove('hidden', 'anim-reveal');
+          void cardEl.offsetWidth;
+          cardEl.classList.add('anim-reveal');
+        }, 980);
+
+        cs.timers.push(t1, t2);
+      },
+      nextCutscene() {
+        const cs = STATE.cutscene;
+        if (cs.index + 1 < cs.pulls.length) {
+          cs.index += 1;
+          this.showCutsceneItem(cs.index);
+        } else {
+          this.skipCutscene();
+          UI.openModal('recruit', 'summary');
+        }
+      },
+      skipCutscene() {
+        this.clearTimers();
+        STATE.cutscene.active = false;
+        document.getElementById('cutscene-overlay').classList.add('hidden');
+      },
+    };
+
+    // =========================================================
+    // 6-B. 달빛 스테인드글라스 대성당 배경 렌더러
+    // =========================================================
+    const BG_STAGE = {
+      customImg: null,
+      loadedUrl: '',
+      petals: Array.from({ length: 34 }, (_, i) => ({
+        x: (i * 97) % 1600,
+        y: (i * 61) % 900,
+        size: 3.5 + (i % 4) * 1.1,
+        speedY: 14 + (i % 5) * 5,
+        drift: (i % 2 === 0 ? 1 : -1) * (9 + (i % 4) * 4),
+        phase: i * 0.65,
+        tint: i % 3 === 0 ? 'rgba(224,231,255,0.88)' : (i % 3 === 1 ? 'rgba(186,230,253,0.82)' : 'rgba(244,114,182,0.55)'),
+      })),
+      crystals: [
+        { rx: 0.255, ry: 0.42, s: 1.05 }, { rx: 0.295, ry: 0.63, s: 0.92 },
+        { rx: 0.365, ry: 0.52, s: 0.72 }, { rx: 0.415, ry: 0.57, s: 0.55 },
+        { rx: 0.755, ry: 0.43, s: 1.02 }, { rx: 0.715, ry: 0.64, s: 0.94 },
+        { rx: 0.645, ry: 0.54, s: 0.74 }, { rx: 0.585, ry: 0.58, s: 0.54 },
+      ],
+      setCustomUrl(url) {
+        if (!url) { this.customImg = null; this.loadedUrl = ''; return; }
+        if (url === this.loadedUrl && this.customImg) return;
+        const img = new Image();
+        img.crossOrigin = 'anonymous';
+        img.onload = () => { this.customImg = img; this.loadedUrl = url; };
+        img.onerror = () => { UI.toast('외부 이미지를 불러오지 못해 대성당 배경을 유지합니다.'); };
+        img.src = url;
+      },
+      drawCrystal(ctx, x, y, time, idx, scale = 1) {
+        const floatY = y + Math.sin(time * 2.1 + idx * 1.1) * 7;
+        ctx.save();
+        ctx.translate(x, floatY);
+        ctx.scale(scale, scale);
+        const glow = ctx.createRadialGradient(0, 0, 2, 0, 0, 32);
+        glow.addColorStop(0, 'rgba(125,211,252,0.85)');
+        glow.addColorStop(0.55, 'rgba(56,189,248,0.28)');
+        glow.addColorStop(1, 'rgba(56,189,248,0)');
+        ctx.fillStyle = glow;
+        ctx.beginPath(); ctx.arc(0, 0, 32, 0, Math.PI * 2); ctx.fill();
+
+        ctx.fillStyle = '#0284c7';
+        ctx.beginPath(); ctx.moveTo(0, -19); ctx.lineTo(11, -3); ctx.lineTo(7, 17); ctx.lineTo(-7, 17); ctx.lineTo(-11, -3); ctx.closePath(); ctx.fill();
+        ctx.fillStyle = '#7dd3fc';
+        ctx.beginPath(); ctx.moveTo(0, -19); ctx.lineTo(11, -3); ctx.lineTo(0, 3); ctx.closePath(); ctx.fill();
+        ctx.fillStyle = '#e0f2fe';
+        ctx.beginPath(); ctx.moveTo(0, -19); ctx.lineTo(-11, -3); ctx.lineTo(0, 3); ctx.closePath(); ctx.fill();
+        ctx.restore();
+      },
+      drawRoseWindow(ctx, cx, cy, r) {
+        ctx.save();
+        ctx.translate(cx, cy);
+        const palette = ['#60a5fa', '#c084fc', '#f472b6', '#38bdf8', '#facc15', '#818cf8'];
+        const petals = 16;
+        for (let i = 0; i < petals; i++) {
+          const a0 = (Math.PI * 2 * i) / petals;
+          const a1 = (Math.PI * 2 * (i + 1)) / petals;
+          ctx.fillStyle = palette[i % palette.length];
+          ctx.beginPath(); ctx.moveTo(0, 0); ctx.arc(0, 0, r, a0, a1); ctx.closePath(); ctx.fill();
+        }
+        ctx.fillStyle = '#fef08a';
+        ctx.beginPath(); ctx.arc(0, 0, r * 0.22, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = '#334155'; ctx.lineWidth = Math.max(3, r * 0.055);
+        ctx.beginPath(); ctx.arc(0, 0, r, 0, Math.PI * 2); ctx.stroke();
+        ctx.restore();
+      },
+      draw(ctx, w, h, time, dimAlpha = 0.12) {
+        if (this.customImg && this.customImg.complete && this.customImg.naturalWidth > 0) {
+          const scale = Math.max(w / this.customImg.naturalWidth, h / this.customImg.naturalHeight);
+          const dw = this.customImg.naturalWidth * scale;
+          const dh = this.customImg.naturalHeight * scale;
+          ctx.drawImage(this.customImg, (w - dw) / 2, (h - dh) / 2, dw, dh);
+        } else {
+          const sky = ctx.createLinearGradient(0, 0, 0, h * 0.72);
+          sky.addColorStop(0, '#091229'); sky.addColorStop(0.45, '#1e3a5f'); sky.addColorStop(1, '#475569');
+          ctx.fillStyle = sky; ctx.fillRect(0, 0, w, h);
+
+          const moonX = w * 0.545, moonY = h * 0.17, moonR = Math.min(w, h) * 0.125;
+          const moonAura = ctx.createRadialGradient(moonX, moonY, moonR * 0.15, moonX, moonY, moonR * 3.1);
+          moonAura.addColorStop(0, 'rgba(240,249,255,0.95)'); moonAura.addColorStop(0.4, 'rgba(125,211,252,0.42)'); moonAura.addColorStop(1, 'rgba(15,23,42,0)');
+          ctx.fillStyle = moonAura; ctx.beginPath(); ctx.arc(moonX, moonY, moonR * 3.1, 0, Math.PI * 2); ctx.fill();
+
+          ctx.fillStyle = '#e0f2fe'; ctx.beginPath(); ctx.arc(moonX, moonY, moonR, 0, Math.PI * 2); ctx.fill();
+          this.drawRoseWindow(ctx, w * 0.52, h * 0.31, Math.min(w * 0.135, h * 0.165));
+
+          // 대각선 달빛/스테인드글라스 광선
+          const beamGrad = ctx.createLinearGradient(moonX, moonY, w * 0.45, h * 0.92);
+          beamGrad.addColorStop(0, 'rgba(186, 230, 253, 0.18)');
+          beamGrad.addColorStop(0.6, 'rgba(129, 140, 248, 0.07)');
+          beamGrad.addColorStop(1, 'rgba(15, 23, 42, 0)');
+          ctx.fillStyle = beamGrad;
+          ctx.beginPath(); ctx.moveTo(moonX - moonR * 0.9, moonY); ctx.lineTo(moonX + moonR * 0.9, moonY); ctx.lineTo(w * 0.78, h); ctx.lineTo(w * 0.18, h); ctx.closePath(); ctx.fill();
+
+          // 고딕 기둥 & 계단
+          ctx.fillStyle = '#334155';
+          for (let i = 0; i < 5; i++) {
+            const lx = w * (0.02 + i * 0.072), rx = w * (0.98 - i * 0.072), pw = Math.max(16, w * 0.026);
+            ctx.fillRect(lx, h * 0.04, pw, h * 0.74); ctx.fillRect(rx - pw, h * 0.04, pw, h * 0.74);
+          }
+
+          const stairGrad = ctx.createLinearGradient(0, h * 0.63, 0, h);
+          stairGrad.addColorStop(0, '#94a3b8'); stairGrad.addColorStop(0.6, '#475569'); stairGrad.addColorStop(1, '#1e293b');
+          ctx.fillStyle = stairGrad; ctx.fillRect(0, h * 0.63, w, h * 0.37);
+
+          // 계단 위 청금색 마법진
+          ctx.save();
+          ctx.translate(w * 0.51, h * 0.78); ctx.scale(1.65, 0.48);
+          ctx.rotate(time * 0.28);
+          ctx.strokeStyle = 'rgba(125,211,252,0.9)'; ctx.lineWidth = 3;
+          ctx.beginPath(); ctx.arc(0, 0, 86, 0, Math.PI * 2); ctx.stroke();
+          ctx.strokeStyle = 'rgba(253,224,71,0.85)'; ctx.lineWidth = 1.8;
+          ctx.beginPath();
+          for (let i = 0; i < 6; i++) { const a = (Math.PI * 2 * i) / 6; const px = Math.cos(a) * 72, py = Math.sin(a) * 72; if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py); }
+          ctx.closePath(); ctx.stroke();
+          ctx.restore();
+        }
+
+        this.crystals.forEach((c, i) => this.drawCrystal(ctx, w * c.rx, h * c.ry, time, i, c.s));
+
+        const dt = 0.016;
+        this.petals.forEach((p) => {
+          p.y += p.speedY * dt;
+          p.x += (p.drift + Math.sin(time * 2 + p.phase) * 20) * dt;
+          if (p.y > h + 20) { p.y = -15; p.x = Math.random() * w; }
+          ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(time * 1.4 + p.phase);
+          ctx.fillStyle = p.tint; ctx.beginPath(); ctx.ellipse(0, 0, p.size * 1.45, p.size * 0.65, 0, 0, Math.PI * 2); ctx.fill();
+          ctx.restore();
+        });
+
+        if (dimAlpha > 0) { ctx.fillStyle = `rgba(2,6,23,${dimAlpha})`; ctx.fillRect(0, 0, w, h); }
+      },
+    };
+
+    // =========================================================
+    // 7. LOBBY, ENEMY & COMBAT (2D 쿼터뷰 + 자동/수동 명령)
+    // =========================================================
+    const EFFECTS = {
+      items: [],
+      spawn(x, y, color, text = '') {
+        this.items.push({ x, y, color, text, life: 0.75 });
+      },
+      updateAndDraw(ctx, dt) {
+        for (let i = this.items.length - 1; i >= 0; i--) {
+          const e = this.items[i];
+          e.life -= dt; e.y -= dt * 28;
+          if (e.life <= 0) { this.items.splice(i, 1); continue; }
+          ctx.save();
+          ctx.globalAlpha = Math.max(0, e.life / 0.75);
+          ctx.fillStyle = e.color;
+          ctx.beginPath(); ctx.arc(e.x, e.y, 12, 0, Math.PI * 2); ctx.fill();
+          if (e.text) { ctx.font = 'bold 13px Inter'; ctx.textAlign = 'center'; ctx.fillText(e.text, e.x, e.y - 16); }
+          ctx.restore();
+        }
+      },
+    };
+
+    const LOBBY = {
+      draw(ctx, w, h, time) {
+        BG_STAGE.draw(ctx, w, h, time, 0.10);
+        // 중앙 본거지 시설 배치
+        const slots = [
+          { id: 'recruit_hall', label: '모집소', rx: 0.34, ry: 0.72 },
+          { id: 'resource_plant', label: '생산소', rx: 0.66, ry: 0.72 },
+          { id: 'training_yard', label: '훈련소', rx: 0.27, ry: 0.84 },
+          { id: 'research_lab', label: '연구소', rx: 0.73, ry: 0.84 },
+          { id: 'defense_spire', label: '방어탑', rx: 0.50, ry: 0.64 },
+        ];
+        slots.forEach((s) => {
+          const lv = STATE.facilities[s.id] || 1;
+          const x = w * s.rx, y = h * s.ry;
+          ctx.save();
+          ctx.fillStyle = 'rgba(15,23,42,0.78)';
+          ctx.strokeStyle = 'rgba(125,211,252,0.55)';
+          ctx.lineWidth = 2;
+          ctx.beginPath(); ctx.roundRect(x - 42, y - 18, 84, 34, 12); ctx.fill(); ctx.stroke();
+          ctx.fillStyle = '#e2e8f0'; ctx.font = 'bold 12px Inter'; ctx.textAlign = 'center';
+          ctx.fillText(`${s.label} Lv.${lv}`, x, y + 3);
+          ctx.restore();
+        });
+
+        // 편성된 신도 로비 전시
+        const active = SQUAD.getActiveDisciples();
+        active.forEach((d, idx) => {
+          const ch = DISCIPLE.getChar(d.charId);
+          const x = w * (0.36 + idx * 0.07), y = h * 0.86;
+          SPRITE.drawCharacter(ctx, ch, x, y, 0.95, time, false, d.transcend || 0);
+        });
+      },
+    };
+
+    const ENEMY = {
+      createWave(zone) {
+        const count = 2 + zone.diff;
+        const list = [];
+        for (let i = 0; i < count; i++) {
+          const isBoss = zone.isBoss && i === count - 1;
+          list.push({
+            id: 'e_' + i,
+            name: isBoss ? zone.boss : `이단 신도 ${i + 1}`,
+            isBoss,
+            x: 0.68 + (i % 2) * 0.12,
+            y: 0.42 + i * 0.08,
+            hp: Math.round(zone.power * (isBoss ? 1.8 : 0.55)),
+            maxHp: Math.round(zone.power * (isBoss ? 1.8 : 0.55)),
+            atk: Math.round(16 + zone.diff * 11 + (isBoss ? 22 : 0)),
+            def: Math.round(6 + zone.diff * 4),
+            range: 72,
+            cd: 0,
+            char: CONFIG.CHARACTERS[i % CONFIG.CHARACTERS.length],
+          });
+        }
+        return list;
+      },
+    };
+
+    const COMBAT = {
+      startZone(zoneId) {
+        const zone = CONFIG.ZONES.find((z) => z.id === zoneId) || CONFIG.ZONES[0];
+        const squad = SQUAD.getActiveDisciples().map((d, i) => {
+          const st = DISCIPLE.getStats(d);
+          return {
+            uid: d.uid,
+            char: DISCIPLE.getChar(d.charId),
+            transcend: d.transcend || 0,
+            x: 0.22 + (i % 2) * 0.08,
+            y: 0.44 + i * 0.09,
+            hp: st.hp,
+            maxHp: st.hp,
+            atk: st.atk,
+            def: st.def,
+            range: st.range,
+            cd: 0,
+            order: null, // { x, y, targetId }
+            selected: i === 0,
+          };
+        });
+        STATE.combat = {
+          zone,
+          allies: squad,
+          enemies: ENEMY.createWave(zone),
+          auto: true,
+          finished: false,
+        };
+        UI.closeModal();
+        transitionMode('combat');
+      },
+      issueOrderAll(type) {
+        const c = STATE.combat;
+        if (!c) return;
+        c.allies.forEach((u, i) => {
+          if (u.hp <= 0) return;
+          u.order = type === 'advance'
+            ? { x: 0.72, y: 0.48 + (i - 2) * 0.07 }
+            : { x: 0.24, y: 0.56 + (i - 2) * 0.07 };
+        });
+        UI.toast(type === 'advance' ? '전군 돌격 명령!' : '본진 집결 명령!');
+      },
+      toggleAuto() {
+        if (!STATE.combat) return;
+        STATE.combat.auto = !STATE.combat.auto;
+        document.getElementById('btn-auto-combat').textContent = `🤖 자동: ${STATE.combat.auto ? 'ON' : 'OFF'}`;
+      },
+      retreat() {
+        STATE.combat = null;
+        transitionMode('lobby');
+      },
+      update(dt) {
+        const c = STATE.combat;
+        if (!c || c.finished) return;
+
+        const stepUnit = (u, targets, isAlly) => {
+          if (u.hp <= 0) return;
+          u.cd = Math.max(0, u.cd - dt);
+          const aliveTargets = targets.filter((t) => t.hp > 0);
+          if (!aliveTargets.length) return;
+
+          let target = aliveTargets[0];
+          let bestDist = Math.hypot(target.x - u.x, target.y - u.y);
+          aliveTargets.forEach((t) => {
+            const dist = Math.hypot(t.x - u.x, t.y - u.y);
+            if (dist < bestDist) { bestDist = dist; target = t; }
+          });
+
+          const normRange = u.range / 950;
+          if (u.order) {
+            const dOrder = Math.hypot(u.order.x - u.x, u.order.y - u.y);
+            if (dOrder > 0.03) {
+              u.x += ((u.order.x - u.x) / dOrder) * dt * 0.22;
+              u.y += ((u.order.y - u.y) / dOrder) * dt * 0.22;
+            } else {
+              u.order = null;
+            }
+          } else if (c.auto && bestDist > normRange) {
+            u.x += ((target.x - u.x) / Math.max(0.001, bestDist)) * dt * 0.14;
+            u.y += ((target.y - u.y) / Math.max(0.001, bestDist)) * dt * 0.14;
+          }
+
+          if (bestDist <= normRange * 1.35 && u.cd <= 0) {
+            u.cd = 1.05;
+            const dmg = Math.max(4, Math.round(u.atk - target.def * 0.35));
+            target.hp = Math.max(0, target.hp - dmg);
+            EFFECTS.spawn(target.x * canvas.width, target.y * canvas.height - 20, isAlly ? '#38bdf8' : '#f43f5e', `-${dmg}`);
+          }
+        };
+
+        c.allies.forEach((u) => stepUnit(u, c.enemies, true));
+        c.enemies.forEach((e) => stepUnit(e, c.allies, false));
+
+        const alliesAlive = c.allies.some((u) => u.hp > 0);
+        const enemiesAlive = c.enemies.some((e) => e.hp > 0);
+        if (!enemiesAlive || !alliesAlive) {
+          c.finished = true;
+          const won = enemiesAlive === false;
+          if (won) {
+            if (!STATE.conqueredZones.includes(c.zone.id)) STATE.conqueredZones.push(c.zone.id);
+            RESOURCE.grant(c.zone.reward);
+            STATE.leader.wins += 1;
+            PLAYER.addExp(80);
+          } else {
+            // 패배 시 부대 손실(경험치·자원 일부 감소 후 로비 복귀)
+            RESOURCE.spend({ gold: Math.min(STATE.resources.gold, 120) });
+          }
+          SAVE.save();
+          STATE.ui.victory = { won, zone: c.zone };
+          setTimeout(() => {
+            STATE.combat = null;
+            transitionMode('lobby');
+            UI.openModal('result');
+          }, 750);
+        }
+      },
+      draw(ctx, w, h, time) {
+        const c = STATE.combat;
+        if (!c) return;
+        BG_STAGE.draw(ctx, w, h, time, 0.36);
+
+        ctx.fillStyle = 'rgba(15, 58, 68, 0.58)';
+        ctx.beginPath(); ctx.ellipse(w * 0.5, h * 0.56, w * 0.44, h * 0.29, 0, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = 'rgba(125,211,252,0.52)'; ctx.lineWidth = 2.4; ctx.stroke();
+
+        const drawUnit = (u, isEnemy) => {
+          if (u.hp <= 0) return;
+          const x = u.x * w, y = u.y * h;
+          if (!isEnemy && u.selected) {
+            ctx.strokeStyle = '#fde047'; ctx.lineWidth = 2.5;
+            ctx.beginPath(); ctx.ellipse(x, y + 20, 26, 9, 0, 0, Math.PI * 2); ctx.stroke();
+          }
+          SPRITE.drawCharacter(ctx, u.char, x, y, u.isBoss ? 1.45 : 1.05, time, isEnemy, u.transcend || 0);
+          // 체력바
+          const bw = u.isBoss ? 72 : 52;
+          ctx.fillStyle = 'rgba(15,23,42,0.85)'; ctx.fillRect(x - bw / 2, y - 46, bw, 6);
+          ctx.fillStyle = isEnemy ? '#f43f5e' : '#34d399';
+          ctx.fillRect(x - bw / 2, y - 46, bw * Math.max(0, u.hp / u.maxHp), 6);
+          ctx.fillStyle = '#f8fafc'; ctx.font = 'bold 10px Inter'; ctx.textAlign = 'center';
+          ctx.fillText(`${u.char ? u.char.name : u.name} (${u.hp})`, x, y - 51);
+        };
+
+        c.allies.forEach((u) => drawUnit(u, false));
+        c.enemies.forEach((e) => drawUnit(e, true));
+      },
+    };
+
+    // =========================================================
+    // 8. INPUT & TRANSITION & UI
+    // =========================================================
+    const canvas = document.getElementById('game-canvas');
+    const ctx = canvas.getContext('2d');
+
+    function resizeCanvas() {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      canvas.width = window.innerWidth * dpr;
+      canvas.height = window.innerHeight * dpr;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+
+    function transitionMode(nextMode) {
+      const overlay = document.getElementById('fade-overlay');
+      overlay.classList.add('active');
+      setTimeout(() => {
+        STATE.mode = nextMode;
+        document.getElementById('combat-hud').classList.toggle('hidden', nextMode !== 'combat');
+        overlay.classList.remove('active');
+      }, 360);
+    }
+
+    const INPUT = {
+      init() {
+        window.addEventListener('resize', resizeCanvas);
+        canvas.addEventListener('click', (e) => {
+          const rect = canvas.getBoundingClientRect();
+          const rx = (e.clientX - rect.left) / rect.width;
+          const ry = (e.clientY - rect.top) / rect.height;
+
+          if (STATE.mode === 'combat' && STATE.combat) {
+            const c = STATE.combat;
+            const clickedAlly = c.allies.find((u) => u.hp > 0 && Math.hypot(u.x - rx, u.y - ry) < 0.06);
+            if (clickedAlly) {
+              c.allies.forEach((u) => (u.selected = false));
+              clickedAlly.selected = true;
+              UI.toast(`${clickedAlly.char.name} 선택됨 (이동/공격할 위치 클릭)`);
+              return;
+            }
+            const selected = c.allies.find((u) => u.selected && u.hp > 0) || c.allies.find((u) => u.hp > 0);
+            if (selected) {
+              selected.order = { x: rx, y: ry };
+              EFFECTS.spawn(e.clientX - rect.left, e.clientY - rect.top, '#fde047', '명령');
+            }
+          }
+        });
+      },
+    };
+
+    const UI = {
+      toastTimer: null,
+      toast(msg) {
+        const el = document.getElementById('toast');
+        el.textContent = msg;
+        el.classList.remove('hidden');
+        clearTimeout(this.toastTimer);
+        this.toastTimer = setTimeout(() => el.classList.add('hidden'), 2200);
+      },
+      openModal(name, subTab = null) {
+        STATE.ui.modal = name;
+        if (subTab) STATE.ui.tab = subTab;
+        document.getElementById('modal-backdrop').classList.remove('hidden');
+        this.renderTabs();
+        this.renderModalBody();
+      },
+      closeModal() {
+        STATE.ui.modal = null;
+        document.getElementById('modal-backdrop').classList.add('hidden');
+      },
+      renderTabs() {
+        const tabsEl = document.getElementById('modal-tabs');
+        const defs = [
+          { id: 'disciples', label: '신도/초월' },
+          { id: 'recruit', label: '모집/컷신' },
+          { id: 'squad', label: '부대 편성' },
+          { id: 'facility', label: '시설 관리' },
+          { id: 'research', label: '연구소' },
+          { id: 'map', label: '도시 점령' },
+          { id: 'profile', label: '프로필' },
+          { id: 'settings', label: '설정' },
+        ];
+        tabsEl.innerHTML = defs.map((t) => {
+          const active = STATE.ui.modal === t.id;
+          return `<button onclick="UI.openModal('${t.id}')" class="px-3 py-1.5 rounded-xl text-xs font-bold shrink-0 ${active ? 'bg-sky-600 text-white' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'}">${t.label}</button>`;
+        }).join('');
+      },
+      renderModalBody() {
+        const body = document.getElementById('modal-body');
+        const m = STATE.ui.modal;
+        if (m === 'recruit') {
+          const c1 = RECRUIT.getCost(1), c10 = RECRUIT.getCost(10);
+          const summaryHtml = STATE.lastPulls.length
+            ? `<div class="mt-4"><div class="flex items-center justify-between mb-2"><span class="text-xs font-bold text-slate-300">최근 모집 요약 (${STATE.lastPulls.length}회)</span><button onclick="RECRUIT.startCutscene(STATE.lastPulls)" class="px-3 py-1 rounded-xl bg-indigo-600 text-xs font-bold">컷신 다시보기</button></div><div class="grid grid-cols-2 sm:grid-cols-5 gap-2">${STATE.lastPulls.map((p) => {
+              const g = CONFIG.GRADES[p.char.grade];
+              return `<div class="p-2.5 rounded-2xl bg-slate-950/70 border border-slate-700/70 text-center"><div class="text-[11px] font-extrabold" style="color:${g.color}">${g.badge}</div><div class="text-xs font-bold mt-0.5">${p.char.name}</div><div class="text-[10px] text-fuchsia-300 mt-0.5">${p.isDuplicate ? `초월석 +${p.stonesGained}` : '신규'}</div></div>`;
+            }).join('')}</div></div>`
+            : '';
+          body.innerHTML = `
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <button onclick="RECRUIT.pull(1)" class="p-4 rounded-2xl bg-gradient-to-br from-sky-700 to-indigo-900 border border-sky-400/40 text-left hover:brightness-110">
+                <div class="text-base font-extrabold">📖 1회 모집</div>
+                <div class="text-xs text-sky-200 mt-1">성전 컷신 연출 · 💰 ${c1.gold}</div>
+              </button>
+              <button onclick="RECRUIT.pull(10)" class="p-4 rounded-2xl bg-gradient-to-br from-amber-700 to-fuchsia-900 border border-amber-300/50 text-left hover:brightness-110">
+                <div class="text-base font-extrabold">✨ 10회 모집 (3성 이상 1회 보장 · 10% 할인)</div>
+                <div class="text-xs text-amber-100 mt-1">중복 시 초월석 자동 전환 · 💰 ${c10.gold}</div>
+              </button>
+            </div>
+            ${summaryHtml}
+          `;
+        } else if (m === 'disciples' || m === 'squad') {
+          body.innerHTML = `<div class="grid grid-cols-1 sm:grid-cols-2 gap-3">${STATE.disciples.map((d, idx) => {
+            const ch = DISCIPLE.getChar(d.charId);
+            const g = CONFIG.GRADES[ch.grade];
+            const st = DISCIPLE.getStats(d);
+            const stones = STATE.transcendStones[ch.id] || 0;
+            const trCost = DISCIPLE.getTranscendCost(d);
+            const inSquad = STATE.squadUids.includes(d.uid);
+            return `
+              <div class="p-3.5 rounded-2xl bg-slate-950/75 border border-slate-700/70 flex gap-3 items-center">
+                <canvas id="p_${idx}" width="72" height="72" class="rounded-xl border border-slate-700 shrink-0"></canvas>
+                <div class="flex-1 min-w-0">
+                  <div class="flex items-center gap-1.5 flex-wrap">
+                    <span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold text-white" style="background:${g.color}">${g.badge}</span>
+                    <span class="font-extrabold text-sm truncate">${ch.name}</span>
+                    <span class="text-[11px] text-amber-300 font-bold">Lv.${d.level} · 초월 ${d.transcend || 0}</span>
+                  </div>
+                  <div class="text-[11px] text-slate-300 mt-0.5">HP ${st.hp} · ATK ${st.atk} · DEF ${st.def}</div>
+                  <div class="text-[11px] text-fuchsia-300 mt-0.5">초월석: ${stones} / ${trCost}개</div>
+                  <div class="flex gap-1.5 mt-2 flex-wrap">
+                    <button onclick="DISCIPLE.levelUp('${d.uid}')" class="px-2.5 py-1 rounded-lg bg-sky-600 hover:bg-sky-500 text-[11px] font-bold">레벨업</button>
+                    <button onclick="DISCIPLE.transcend('${d.uid}')" ${DISCIPLE.canTranscend(d) ? '' : 'disabled'} class="px-2.5 py-1 rounded-lg bg-fuchsia-600 disabled:bg-slate-800 disabled:text-slate-500 text-[11px] font-bold">✦초월</button>
+                    <button onclick="SQUAD.toggle('${d.uid}')" class="px-2.5 py-1 rounded-lg ${inSquad ? 'bg-emerald-700' : 'bg-slate-700'} text-[11px] font-bold">${inSquad ? '출전중' : '편성'}</button>
+                  </div>
+                </div>
+              </div>
+            `;
+          }).join('')}</div>`;
+          STATE.disciples.forEach((d, idx) => {
+            const c = document.getElementById(`p_${idx}`);
+            if (c) SPRITE.drawPortrait(c, DISCIPLE.getChar(d.charId), STATE.time);
+          });
+        } else if (m === 'facility') {
+          body.innerHTML = `<div class="grid grid-cols-1 sm:grid-cols-2 gap-3">${CONFIG.FACILITIES.map((f) => {
+            const lv = STATE.facilities[f.id] || 1;
+            const cost = { gold: f.baseCost * lv, relic: 8 * lv };
+            return `<div class="p-4 rounded-2xl bg-slate-950/75 border border-slate-700/70 flex items-center justify-between gap-3"><div><div class="font-extrabold text-sm">${f.icon} ${f.name} <span class="text-sky-300">Lv.${lv}</span></div><div class="text-xs text-slate-400 mt-0.5">${f.desc}</div><div class="text-[11px] text-amber-300 mt-1">비용: 💰${cost.gold} · 💎${cost.relic}</div></div><button onclick="UI.upgradeFacility('${f.id}')" class="px-3 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-xs font-bold shrink-0">강화</button></div>`;
+          }).join('')}</div>`;
+        } else if (m === 'research') {
+          body.innerHTML = `<div class="space-y-3">${CONFIG.RESEARCH.map((r) => {
+            const lv = STATE.research[r.id] || 0;
+            const maxed = lv >= r.maxLv;
+            return `<div class="p-4 rounded-2xl bg-slate-950/75 border border-slate-700/70 flex items-center justify-between"><div><div class="font-extrabold text-sm">${r.name} <span class="text-sky-300">Lv.${lv}/${r.maxLv}</span></div><div class="text-xs text-slate-400">${r.desc}</div><div class="text-[11px] text-sky-300 mt-1">✨ ${r.costFaith * (lv + 1)}</div></div><button onclick="UI.doResearch('${r.id}')" ${maxed ? 'disabled' : ''} class="px-3.5 py-2 rounded-xl bg-sky-600 disabled:bg-slate-800 text-xs font-bold">${maxed ? '완료' : '연구'}</button></div>`;
+          }).join('')}</div>`;
+        } else if (m === 'map') {
+          body.innerHTML = `<div class="grid grid-cols-1 sm:grid-cols-2 gap-3">${CONFIG.ZONES.map((z) => {
+            const done = STATE.conqueredZones.includes(z.id);
+            return `<div class="p-4 rounded-2xl bg-slate-950/75 border ${z.isBoss ? 'border-rose-500/60' : 'border-slate-700/70'} flex items-center justify-between gap-3"><div><div class="font-extrabold text-sm">${z.isBoss ? '👑 ' : ''}${z.name} ${done ? '<span class="text-emerald-400 text-xs">[점령 완료]</span>' : ''}</div><div class="text-xs text-slate-400 mt-0.5">보스: ${z.boss} · 권장 전투력 ${z.power}</div><div class="text-[11px] text-amber-300 mt-1">보상: 💰${z.reward.gold} · ✨${z.reward.faith} · 💎${z.reward.relic}</div></div><button onclick="COMBAT.startZone('${z.id}')" class="px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-xs font-bold shrink-0">출격</button></div>`;
+          }).join('')}</div>`;
+        } else if (m === 'profile') {
+          body.innerHTML = `<div class="p-4 rounded-2xl bg-slate-950/75 border border-slate-700/70 space-y-2 text-sm"><div>교주명: <b>${STATE.leader.name}</b> (Lv.${STATE.leader.level})</div><div>승리 횟수: <b>${STATE.leader.wins}</b></div><div>점령 구역: <b>${STATE.conqueredZones.length} / ${CONFIG.ZONES.length}</b></div><div>보유 신도: <b>${STATE.disciples.length}명</b> (14종 라인업)</div></div>`;
+        } else if (m === 'settings') {
+          body.innerHTML = `
+            <div class="space-y-4 text-sm">
+              <div class="p-4 rounded-2xl bg-slate-950/75 border border-slate-700/70 space-y-2">
+                <div class="font-bold">커스텀 배경 이미지 URL (미입력 시 달빛 대성당 배경)</div>
+                <input id="bg-url-input" type="text" value="${STATE.customBgUrl || ''}" placeholder="https://..." class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs" />
+                <button onclick="UI.applyBgUrl()" class="px-4 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 text-xs font-bold">배경 적용</button>
+              </div>
+              <div class="flex gap-2">
+                <button onclick="SAVE.save();UI.toast('저장 완료!');" class="px-4 py-2 rounded-xl bg-emerald-600 text-xs font-bold">수동 저장</button>
+                <button onclick="SAVE.reset()" class="px-4 py-2 rounded-xl bg-rose-700 text-xs font-bold">세이브 초기화</button>
+              </div>
+            </div>
+          `;
+        } else if (m === 'result' && STATE.ui.victory) {
+          const v = STATE.ui.victory;
+          body.innerHTML = `<div class="text-center py-8 space-y-3"><div class="text-3xl font-extrabold ${v.won ? 'text-amber-300' : 'text-rose-400'}">${v.won ? '🏆 구역 점령 승리!' : '💀 부대 패배'}</div><div class="text-sm text-slate-300">${v.zone.name} (${v.zone.boss})</div><button onclick="UI.closeModal()" class="px-5 py-2 rounded-xl bg-sky-600 text-sm font-bold">로비로 돌아가기</button></div>`;
+        }
+      },
+      upgradeFacility(id) {
+        const f = CONFIG.FACILITIES.find((x) => x.id === id);
+        const lv = STATE.facilities[id] || 1;
+        const cost = { gold: f.baseCost * lv, relic: 8 * lv };
+        if (!RESOURCE.spend(cost)) { UI.toast('자원이 부족합니다.'); return; }
+        STATE.facilities[id] = lv + 1;
+        UI.toast(`${f.name} Lv.${lv + 1} 강화!`);
+        this.renderModalBody();
+      },
+      doResearch(id) {
+        const r = CONFIG.RESEARCH.find((x) => x.id === id);
+        const lv = STATE.research[id] || 0;
+        if (lv >= r.maxLv) return;
+        if (!RESOURCE.spend({ faith: r.costFaith * (lv + 1) })) { UI.toast('신앙심이 부족합니다.'); return; }
+        STATE.research[id] = lv + 1;
+        UI.toast(`${r.name} 연구 완료!`);
+        this.renderModalBody();
+      },
+      applyBgUrl() {
+        const val = (document.getElementById('bg-url-input')?.value || '').trim();
+        STATE.customBgUrl = val;
+        BG_STAGE.setCustomUrl(val);
+        SAVE.save();
+        UI.toast(val ? '커스텀 배경을 적용했습니다.' : '달빛 대성당 배경으로 복원했습니다.');
+      },
+      syncHud() {
+        document.getElementById('res-gold').textContent = Math.floor(STATE.resources.gold);
+        document.getElementById('res-faith').textContent = Math.floor(STATE.resources.faith);
+        document.getElementById('res-food').textContent = Math.floor(STATE.resources.food);
+        document.getElementById('res-relic').textContent = Math.floor(STATE.resources.relic);
+        document.getElementById('hud-leader-name').textContent = STATE.leader.name;
+        document.getElementById('hud-leader-lv').textContent = STATE.leader.level;
+        document.getElementById('hud-conquered').textContent = STATE.conqueredZones.length;
+        document.getElementById('hud-disciple-count').textContent = STATE.disciples.length;
+      },
+    };
+
+    // =========================================================
+    // 9. GAME LOOP & BOOTSTRAP
+    // =========================================================
+    function seedInitialRoster() {
+      const starters = ['neru', 'erpin', 'ui'];
+      starters.forEach((charId) => {
+        const uid = 'init_' + charId;
+        STATE.disciples.push({ uid, charId, level: 1, exp: 0, transcend: 0 });
+        STATE.squadUids.push(uid);
+      });
+      SAVE.save();
+    }
+
+    let lastTs = performance.now();
+    function gameLoop(now) {
+      const dt = Math.min(0.05, (now - lastTs) / 1000);
+      lastTs = now;
+      STATE.time += dt;
+
+      RESOURCE.tick(dt);
+      if (STATE.mode === 'combat') {
+        COMBAT.update(dt);
+      }
+
+      const w = window.innerWidth, h = window.innerHeight;
+      ctx.clearRect(0, 0, w, h);
+      if (STATE.mode === 'combat') {
+        COMBAT.draw(ctx, w, h, STATE.time);
+      } else {
+        LOBBY.draw(ctx, w, h, STATE.time);
+      }
+      EFFECTS.updateAndDraw(ctx, dt);
+      UI.syncHud();
+
+      requestAnimationFrame(gameLoop);
+    }
+
+    window.onload = () => {
+      resizeCanvas();
+      INPUT.init();
+      const loaded = SAVE.load();
+      if (!loaded) seedInitialRoster();
+      if (STATE.customBgUrl) BG_STAGE.setCustomUrl(STATE.customBgUrl);
+      setInterval(() => SAVE.save(), 15000);
+      requestAnimationFrame(gameLoop);
+    };
+  </script>
+</body>
+</html>
